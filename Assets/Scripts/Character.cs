@@ -1,0 +1,447 @@
+using System.Collections;
+using System.Collections.Generic;
+using StarterAssets;
+using UnityEngine;
+using UnityEngine.Animations.Rigging;
+using System.Linq;
+
+public class Character : MonoBehaviour
+{
+    public Transform camTarget;
+    public Transform grenkaDirPoint;
+    public float rateOfFire = 0.5f;
+    public float distanceToAtttack = 30;
+    public int throwPower = 18;
+    public Team team;
+    public Projectile projectilePrefab;
+    [SerializeField] ParticleSystem simpleDisolveEffectPrefab;
+    public Grenka grenkaPrefab;
+    [SerializeField] Rig[] rigs;
+    [SerializeField] Rig grenkaRig;
+    public ParticleSystem[] shotEffect;
+    public float weightIK = 0.8f;
+    public Transform RightHandBone;
+    public int offsetGrenkaAngle = -15;
+    public Rigidbody[] bodyparts;
+    public bool disableBoneRender;
+    [ReadOnlyField] public HealthComponent healthComponent;
+    [ReadOnlyField] public bool grenkaThrowing;
+    [ReadOnlyField] public CharacterController characterController;
+
+    StarterAssetsInputs _input;
+    GameObject _mainCamera;
+    Animator animator;
+    LTDescr shotTween;
+
+    public RaycastHit[] shotHits;
+    public bool IsStun;
+    public bool IsShot;
+    public bool IsAnig;
+    public Ray shotRay;
+    public Vector3 grenkaDir;
+
+    public System.Action<bool> onStunChange;
+    public System.Action<Character> onAnnig;
+
+    private float _rotationVelocity;
+
+    bool shoting;
+    bool stunInIdle;
+    int throwGrenkaTweenId;
+    float fireRate;
+    float timeInStun;
+    float wakeUpTimer;
+    float stunVelocityThresold = 8;
+    float delayBetweenCheckStun;
+
+    private void Start()
+    {
+        animator = GetComponent<Animator>();
+        if (!animator)
+        {
+            animator = GetComponentInChildren<Animator>();
+        }
+        _input = GetComponent<StarterAssetsInputs>();
+        characterController = GetComponent<CharacterController>();
+        healthComponent = GetComponent<HealthComponent>();
+
+        _mainCamera = GameObject.FindGameObjectWithTag("MainCamera");
+
+        EventsHolder.onPlayerAnySpawned?.Invoke(this);
+
+        if (healthComponent)
+            healthComponent.valueChanged += Health_Changed;
+
+        foreach (var item in bodyparts)
+        {
+            item.isKinematic = true;
+        }
+
+        if (grenkaRig)
+            grenkaRig.weight = 0;
+
+        if (disableBoneRender)
+        {
+            GetComponent<BoneRenderer>().enabled = false;
+        }
+    }
+
+    private void Health_Changed(HealthComponent health)
+    {
+        if (health.Value <= 0 && !IsAnig)
+        {
+            IsAnig = true;
+
+            onAnnig?.Invoke(this);
+            EventsHolder.characterAnniged?.Invoke(this);
+
+            DisappearTimer();
+        }
+    }
+
+    public void Update()
+    {
+        fireRate += Time.deltaTime;
+
+        if (_input)
+        {
+            var crossPos = new Vector2(Screen.width / 2, Screen.height / 1.58f);
+
+            shotRay = Camera.main.ScreenPointToRay(crossPos);
+
+            IsShot = _input.shoting;
+
+
+            if (Input.GetMouseButtonDown(1))
+            {
+                ThrowGrenka();
+            }
+
+            if (Input.GetKeyDown(KeyCode.H))
+            {
+                transform.position += Vector3.up * 80;
+            }
+        }
+
+        if (IsShot && !shoting)
+        {
+            Shot();
+        }
+
+        if(!IsShot && shoting)
+        {
+            Idle();
+        }
+
+        if(bodyparts[0].transform.position.y < -300 && !IsAnig)
+        {
+            IsAnig = true;
+
+            EventsHolder.characterAnniged?.Invoke(this);
+
+            DisappearTimer();
+        }
+
+    }
+
+    private void LateUpdate()
+    {
+        IntervalingCheckStun();
+    }
+
+
+    void ForceRotate()
+    {
+        if (shoting)
+        {
+            float _targetRotation = Mathf.Atan2(0, 1) * Mathf.Rad2Deg +
+                                  _mainCamera.transform.eulerAngles.y;
+
+            float rotation = Mathf.SmoothDampAngle(transform.eulerAngles.y, _targetRotation, ref _rotationVelocity,
+                    0.038f);
+
+            // rotate to face input direction relative to camera position
+            transform.rotation = Quaternion.Euler(0.0f, rotation, 0.0f);
+        }
+    }
+
+    public void Shot()
+    {
+        shoting = true;
+
+        foreach (var item in rigs)
+        {
+            if (shotTween != null)
+            {
+                LeanTween.cancel(shotTween.uniqueId);
+                print("ухуяшил твиньку");
+            }
+            shotTween = LeanTween.value(gameObject, v => item.weight = v, 0, weightIK, 0.18f).setOnComplete(() => shotTween = null);
+            item.weight = weightIK;
+        }
+
+        //if (fireRate < rateOfFire)
+        //    return;
+
+        //fireRate = 0;
+
+        animator.SetBool("Shoting", true);
+    }
+
+    public void ThrowGrenka()
+    {
+        grenkaThrowing = true;
+        grenkaDir = camTarget.forward;
+
+        animator.SetTrigger("Throw Grenka");
+        animator.SetLayerWeight(2, 1);
+
+        LeanTween.cancel(throwGrenkaTweenId);
+        throwGrenkaTweenId = LeanTween.value
+        (
+            gameObject,
+            w =>
+            {
+                grenkaRig.weight = w;
+            },
+            0,
+            1,
+            0.3f
+        ).id;
+    }
+
+    void EnableAttackIKs()
+    {
+        foreach (var item in rigs)
+        {
+            LeanTween.value(gameObject, v => item.weight = v, 0, weightIK, 0.18f);
+            item.weight = weightIK;
+        }
+    }
+
+    void Idle()
+    {
+        shoting = false;
+        
+        foreach (var item in rigs)
+        {
+            LeanTween.value(gameObject, v => item.weight = v, weightIK, 0, 0.38f);
+            item.weight = 0;
+        }
+
+        animator.SetBool("Shoting", false);
+    }
+
+    // From Animation
+    public void Anim_Shot()
+    {
+        shotHits = Physics.RaycastAll(shotRay);
+        var pPos = shotEffect[0].transform.position;
+
+        var listHits = shotHits.ToList();
+        listHits.Reverse();
+        var hit = listHits.Find(h => h.transform.gameObject != gameObject && h.transform.root != gameObject);//h.transform.GetComponent<Character>());
+        if (hit.transform)
+        {
+            var dir = (hit.point - pPos).normalized;
+            SpawnProjectile(dir);
+            //print(hit.transform);
+        }
+        else
+        {
+            SpawnProjectile(shotRay.direction);
+        }
+
+        
+        void SpawnProjectile(Vector3 dir)
+        {
+            var p = Instantiate(projectilePrefab, pPos, Quaternion.identity);
+            p.transform.up = dir;
+            p.Init(dir, this);
+
+            shotEffect.ToList().ForEach(e => e.Play());
+        }
+    }
+    
+
+    public void Anim_ThrowGrenka()
+    {
+        var grenka = Instantiate(grenkaPrefab, RightHandBone.position, Quaternion.identity);
+        var body = grenka.GetComponent<Rigidbody>();
+        grenka.transform.forward = grenkaDirPoint.forward;
+        //grenka.transform.rotation = Quaternion.Euler(grenka.transform.rotation.eulerAngles.x + offsetGrenkaAngle, grenka.transform.rotation.eulerAngles.y, 0);
+        var dir = grenka.transform.forward;
+        var characterVelocity = GetComponent<CharacterController>().velocity;
+        var finalForce = (dir * throwPower) + characterVelocity;
+        body.AddForce(finalForce, ForceMode.Impulse);
+
+        var grankaCol = body.GetComponent<Collider>();
+        foreach (var part in bodyparts)
+        {
+            Physics.IgnoreCollision(grankaCol, part.GetComponent<Collider>(), true);
+        }
+
+        StartCoroutine(Timer());
+
+        IEnumerator Timer()
+        {
+            yield return new WaitForSeconds(1f);
+
+            grenkaThrowing = false;
+        }
+    }
+
+
+    void IntervalingCheckStun()
+    {
+        if (!IsStun || healthComponent.Value <= 0)
+            return;
+
+        delayBetweenCheckStun += Time.deltaTime;
+
+        if(delayBetweenCheckStun > 1f)
+        {
+            delayBetweenCheckStun = 0;
+
+            CheckVelocity();
+        }
+
+        if (stunInIdle)
+        {
+            timeInStun += Time.deltaTime;
+
+            if (timeInStun > 3)
+            {
+                var vel = TotalRigidbodysVelocity();
+                if (vel < stunVelocityThresold)
+                {
+                    WakeUp();
+                    stunInIdle = false;
+                    timeInStun = 0;
+                }
+            }
+        }
+    }
+
+    public void EnableDisableRagdoll(bool value)
+    {
+       
+        animator.enabled = !value;
+        foreach (var item in bodyparts)
+        {
+            item.isKinematic = !value;
+        }
+        characterController.detectCollisions = !value;
+        IsStun = value;
+
+        onStunChange?.Invoke(IsStun);
+
+        // HOT FIX
+        // Даже после включения регдолла, у мув компонента может остаться
+        // вектор двжиения и таким образом регдолл будет куда-то перемещаться
+        var moveComponent = GetComponent<MoveComponent>();
+        if (moveComponent)
+        {
+            moveComponent.Sleep = value;
+        }
+    }
+
+    public void WakeUp()
+    {
+        //if (GetComponent<Player>())
+        //    return;
+
+        StartCoroutine(Async());
+
+        IEnumerator Async()
+        {
+            //print("============================");
+            var pelvis = bodyparts.ToList().Find(b => b.CompareTag("Pelvis"));
+            //print(pelvis.position);
+            this.transform.position = pelvis.position;
+            //print(transform.position + " =-=-=-");
+            EnableDisableRagdoll(false);
+
+            yield return null;
+            //print(transform.position);
+            //EnableDisableRagdoll(false);
+        }
+    }
+
+    float TotalRigidbodysVelocity()
+    {
+        float vel = 0;
+        foreach (var body in bodyparts)
+        {
+            vel += body.velocity.sqrMagnitude;
+        }
+        return vel;
+    }
+
+    void CheckVelocity()
+    {
+        var vel = TotalRigidbodysVelocity();
+        //print(vel);
+        if(vel < stunVelocityThresold)
+        {
+            stunInIdle = true;
+        }
+        else
+        {
+            stunInIdle = false;
+            timeInStun = 0;
+        }
+    }
+
+    public void Anim_ResetIK()
+    {
+        //foreach (var item in rigs)
+        //{
+        //    LeanTween.value(gameObject, v => item.weight = v, w, 0, 0.38f);
+        //    item.weight = 0;
+        //}
+    }
+
+    public void AnimEvent_ExitThrowGrenka()
+    {
+        //print("Ебало копало, включай и выключай риг для гренка");
+        LeanTween.value(gameObject, w => grenkaRig.weight = w, 1, 0, 0.3f);
+    }
+
+    void DisappearTimer()
+    {
+        StartCoroutine(Timer());
+
+        IEnumerator Timer()
+        {
+            yield return new WaitForSeconds(0.5f);
+
+            while (TotalRigidbodysVelocity() > stunVelocityThresold)
+            {
+                yield return new WaitForSeconds(0.5f);
+            }
+
+            //print("Начинаем отсчет исчезновения");
+            yield return new WaitForSeconds(5f);
+
+            foreach (var body in bodyparts)
+            {
+                var pos = body.transform.position;
+                var effect = Instantiate(simpleDisolveEffectPrefab, pos, Quaternion.identity);
+                effect.Play();
+            }
+
+            yield return new WaitForSeconds(1.38f);
+
+            if (TotalRigidbodysVelocity() < stunVelocityThresold)
+                Destroy(gameObject);
+            else
+                DisappearTimer();
+        }
+    }
+
+    public enum Team
+    {
+        One, Two
+    }
+}

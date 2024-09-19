@@ -1,0 +1,146 @@
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+using Cinemachine;
+
+public class GameManager : MonoBehaviour
+{
+    [SerializeField] SpawnTypes spawnTypes;
+    [SerializeField] int teamSize = 8;
+    [SerializeField] Character aiCharacterPrefab;
+    [SerializeField] Character aiNoobPrefab;
+    [SerializeField] Transform spawnPointOne;
+    [SerializeField] Transform spawnPointTwo;
+    [SerializeField] Pathfinder pathfinder;
+    [SerializeField] CinemachineVirtualCamera playerFollowCamera;
+    [SerializeField] CinemachineVirtualCamera ragdollFollowCamera;
+
+    public CinemachineVirtualCamera PlayerFollowCamera => playerFollowCamera;
+    public CinemachineVirtualCamera RagdollFollowCamera => ragdollFollowCamera;
+
+
+    public List<Character> allPlayers = new List<Character>();
+    public Dictionary<Character.Team, int> annigedCounter = new Dictionary<Character.Team, int>();
+
+    public static GameManager Instance;
+
+    private void Awake()
+    {
+        Instance = this;
+
+        EventsHolder.onPlayerAnySpawned.AddListener(PlayerAny_Spawned);
+        EventsHolder.characterAnniged.AddListener(Character_Anniged);
+
+        pathfinder.onAvailable += Pathfinder_Availabled;
+    }
+
+    private void Pathfinder_Availabled()
+    {
+        StartSpawn(spawnPointOne, Character.Team.One);
+        StartSpawn(spawnPointTwo, Character.Team.Two);
+    }
+
+    private void Start()
+    {
+        
+    }
+
+    void StartSpawn(Transform spawnPoint, Character.Team team)
+    {
+        for (int i = 0; i < teamSize; i++)
+        {
+            Character prefab = null;
+
+            switch (spawnTypes)
+            {
+                case SpawnTypes.Noob:
+                    prefab = aiNoobPrefab;
+                    break;
+
+                case SpawnTypes.Marine:
+                    prefab = aiCharacterPrefab;
+                    break;
+            }
+
+            var randomOffset = Random.insideUnitCircle * 18f;
+            var pos = spawnPoint.position + new Vector3(randomOffset.x, 0, randomOffset.y);
+            var ai = Instantiate(prefab, pos, Quaternion.identity);
+            ai.team = team;
+            ai.onAnnig += AI_Anniged;
+        }
+    }
+
+    private void AI_Anniged(Character character)
+    {
+        annigedCounter[character.team]++;
+    }
+
+    private void Character_Anniged(Character character)
+    {
+        allPlayers.Remove(character);
+
+        StartCoroutine(Delay());
+
+        IEnumerator Delay()
+        {
+            yield return new WaitForSeconds(5f);
+
+            Respawn(character.team);
+        }
+    }
+
+    void Respawn(Character.Team team)
+    {
+        Character prefab = null;
+
+        switch (spawnTypes)
+        {
+            case SpawnTypes.Noob:
+                prefab = aiNoobPrefab;
+                break;
+
+            case SpawnTypes.Marine:
+                prefab = aiCharacterPrefab;
+                break;
+        }
+
+        Transform spawnPoint;
+
+        if (team == Character.Team.One)
+        {
+            spawnPoint = spawnPointOne;
+        }
+        else
+        {
+            spawnPoint = spawnPointTwo;
+        }
+
+        var randomOffset = Random.insideUnitCircle * 18f;
+        var pos = spawnPoint.position + new Vector3(randomOffset.x, 0, randomOffset.y);
+        var ai = Instantiate(prefab, pos, Quaternion.identity);
+        ai.team = team;
+        ai.GetComponent<PathfinderAgent>().pathfindAvailable = true;
+    }
+
+    private void PlayerAny_Spawned(Character character)
+    {
+        allPlayers.Add(character);
+    }
+
+    private void Update()
+    {
+#if UNITY_STANDALONE && !UNITY_EDITOR
+        if (Input.GetKeyDown(KeyCode.Escape))
+        {
+            Application.Quit();
+        }
+#endif
+    }
+}
+
+//[System.Flags]
+public enum SpawnTypes
+{
+    Noob = 1 << 1,
+    Marine = 1 << 2,
+}
