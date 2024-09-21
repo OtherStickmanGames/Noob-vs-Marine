@@ -12,8 +12,11 @@ public class GameManager : MonoBehaviour
     [SerializeField] Transform spawnPointOne;
     [SerializeField] Transform spawnPointTwo;
     [SerializeField] Pathfinder pathfinder;
+
+    [Header("CAMERA'S")]
     [SerializeField] CinemachineVirtualCamera playerFollowCamera;
     [SerializeField] CinemachineVirtualCamera ragdollFollowCamera;
+    [SerializeField] CinemachineVirtualCamera chooseTeamCamera;
 
     public CinemachineVirtualCamera PlayerFollowCamera => playerFollowCamera;
     public CinemachineVirtualCamera RagdollFollowCamera => ragdollFollowCamera;
@@ -27,6 +30,9 @@ public class GameManager : MonoBehaviour
     private void Awake()
     {
         Instance = this;
+
+        annigedCounter.Add(Character.Team.One, 0);
+        annigedCounter.Add(Character.Team.Two, 0);
 
         EventsHolder.onPlayerAnySpawned.AddListener(PlayerAny_Spawned);
         EventsHolder.characterAnniged.AddListener(Character_Anniged);
