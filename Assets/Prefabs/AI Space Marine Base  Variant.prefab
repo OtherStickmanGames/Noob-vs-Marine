@@ -264,7 +264,6 @@ MonoBehaviour:
   Movenment: {x: 0, y: 0}
   Jump: 0
   Sprint: 1
-  Sleep: 0
 --- !u!114 &4541820048104896970
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -281,8 +280,12 @@ MonoBehaviour:
   rayLength: 1.5
   rayOffset: {x: 0, y: -0.1, z: 0}
   target: {fileID: 0}
+  character: {fileID: 0}
   pathfindAvailable: 0
+  state: 0
   path: []
+  lifetime: 0
+  zakonchil: 0
 --- !u!114 &8894588661824414788
 MonoBehaviour:
   m_ObjectHideFlags: 0

@@ -14,6 +14,7 @@ public class PathfinderAgent : MonoBehaviour
     [ReadOnlyField] public Character target;
     [ReadOnlyField] public Character character;
     [ReadOnlyField] public bool pathfindAvailable;
+    [ReadOnlyField] public State state;
 
     public List<PathPoint> path = new List<PathPoint>();
 
@@ -183,6 +184,7 @@ public class PathfinderAgent : MonoBehaviour
                     moveComponent.Jump = true;
                 }
 
+                state = State.Move;
                 moveComponent.Movenment = movenment;
             }
         }
@@ -320,6 +322,7 @@ public class PathfinderAgent : MonoBehaviour
         {
             pathfindingStarted = true;
             StartCoroutine(pathfinder.FindPath(this, target.transform));
+            state = State.Finding;
         }
     }
 
@@ -347,6 +350,8 @@ public class PathfinderAgent : MonoBehaviour
 
     public void SetPath(List<PathPoint> path)
     {
+        state = State.Found;
+
         if (character.IsAnig)
         {
             pathfinder.RemoveAgentFromPoints(this);
@@ -447,4 +452,11 @@ public class PathfinderAgent : MonoBehaviour
         }
     }
 
+    public enum State
+    {
+        Idle = 0,
+        Finding = 1,
+        Found = 2, 
+        Move = 3
+    }
 }

@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using Cinemachine;
+using UnityEngine.Events;
 
 public class GameManager : MonoBehaviour
 {
@@ -12,20 +13,32 @@ public class GameManager : MonoBehaviour
     [SerializeField] Transform spawnPointOne;
     [SerializeField] Transform spawnPointTwo;
     [SerializeField] Pathfinder pathfinder;
+    [SerializeField] ChooseTeamLogic chooseTeamLogic;
+
+    [Header("GAME SETTINGS")]
+    [SerializeField] float respawnDelay = 3f;
 
     [Header("CAMERA'S")]
     [SerializeField] CinemachineVirtualCamera playerFollowCamera;
     [SerializeField] CinemachineVirtualCamera ragdollFollowCamera;
     [SerializeField] CinemachineVirtualCamera chooseTeamCamera;
 
+    [Header("PLAYERS TEAMABLE")]
+    [SerializeField] GameObject marinePlayer;
+    [SerializeField] GameObject noobPlayer;
+
     public CinemachineVirtualCamera PlayerFollowCamera => playerFollowCamera;
     public CinemachineVirtualCamera RagdollFollowCamera => ragdollFollowCamera;
-
+    public Character.Team ChoosedTeam { get; set; }
 
     public List<Character> allPlayers = new List<Character>();
     public Dictionary<Character.Team, int> annigedCounter = new Dictionary<Character.Team, int>();
 
     public static GameManager Instance;
+
+    public UnityEvent<Character.Team> onTeamChoosed;
+
+    
 
     private void Awake()
     {
@@ -34,10 +47,21 @@ public class GameManager : MonoBehaviour
         annigedCounter.Add(Character.Team.One, 0);
         annigedCounter.Add(Character.Team.Two, 0);
 
+        marinePlayer.SetActive(false);
+        noobPlayer.SetActive(false);
+
         EventsHolder.onPlayerAnySpawned.AddListener(PlayerAny_Spawned);
         EventsHolder.characterAnniged.AddListener(Character_Anniged);
 
         pathfinder.onAvailable += Pathfinder_Availabled;
+
+        chooseTeamLogic.Init();
+        chooseTeamLogic.onTeamSelect.AddListener(Team_Choosed);
+    }
+
+    private void Team_Choosed(Character.Team team)
+    {
+        onTeamChoosed?.Invoke(team);
     }
 
     private void Pathfinder_Availabled()
@@ -57,13 +81,13 @@ public class GameManager : MonoBehaviour
         {
             Character prefab = null;
 
-            switch (spawnTypes)
+            switch (team)
             {
-                case SpawnTypes.Noob:
+                case Character.Team.Two:
                     prefab = aiNoobPrefab;
                     break;
 
-                case SpawnTypes.Marine:
+                case Character.Team.One:
                     prefab = aiCharacterPrefab;
                     break;
             }
@@ -72,7 +96,7 @@ public class GameManager : MonoBehaviour
             var pos = spawnPoint.position + new Vector3(randomOffset.x, 0, randomOffset.y);
             var ai = Instantiate(prefab, pos, Quaternion.identity);
             ai.team = team;
-            ai.onAnnig += AI_Anniged;
+            ai.onAnnig += AI_Anniged; 
         }
     }
 
@@ -89,7 +113,7 @@ public class GameManager : MonoBehaviour
 
         IEnumerator Delay()
         {
-            yield return new WaitForSeconds(5f);
+            yield return new WaitForSeconds(respawnDelay);
 
             Respawn(character.team);
         }
@@ -99,13 +123,13 @@ public class GameManager : MonoBehaviour
     {
         Character prefab = null;
 
-        switch (spawnTypes)
+        switch (team)
         {
-            case SpawnTypes.Noob:
+            case Character.Team.Two:
                 prefab = aiNoobPrefab;
                 break;
 
-            case SpawnTypes.Marine:
+            case Character.Team.One:
                 prefab = aiCharacterPrefab;
                 break;
         }
@@ -144,9 +168,9 @@ public class GameManager : MonoBehaviour
     }
 }
 
-//[System.Flags]
+[System.Flags]
 public enum SpawnTypes
 {
     Noob = 1 << 1,
-    Marine = 1 << 2,
+    Marine = 2 << 1,
 }
