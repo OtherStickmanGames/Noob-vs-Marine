@@ -7,6 +7,9 @@ using UnityEngine;
 public class Player : MonoBehaviour
 {
     [SerializeField] Transform pelvisBone;
+    [SerializeField] Transform cameraTarget;
+
+    public Transform CameraTarget => cameraTarget;
 
     CinemachineVirtualCamera playerFollowCamera;
     CinemachineVirtualCamera ragdollFollowCamera;
@@ -30,6 +33,7 @@ public class Player : MonoBehaviour
 
     private void Stun_Changed(bool value)
     {
+        print($"Ч блять {value} ### {gameObject}");
         if (value)
         {
             ragdollFollowCamera.Priority = 11;

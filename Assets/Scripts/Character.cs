@@ -414,11 +414,13 @@ public class Character : MonoBehaviour
 
         IEnumerator Timer()
         {
+            var velocityLimitTimer = 0f;
             yield return new WaitForSeconds(0.5f);
 
-            while (TotalRigidbodysVelocity() > stunVelocityThresold)
+            while (TotalRigidbodysVelocity() > stunVelocityThresold && velocityLimitTimer < 18)
             {
                 yield return new WaitForSeconds(0.5f);
+                velocityLimitTimer += 0.5f;
             }
 
             //print("Начинаем отсчет исчезновения");
@@ -433,15 +435,23 @@ public class Character : MonoBehaviour
 
             yield return new WaitForSeconds(1.38f);
 
-            if (TotalRigidbodysVelocity() < stunVelocityThresold)
-                Destroy(gameObject);
-            else
-                DisappearTimer();
+            Destroy(gameObject);
+
+            //if (TotalRigidbodysVelocity() < stunVelocityThresold)
+            //    Destroy(gameObject);
+            //else
+            //    DisappearTimer();
         }
+    }
+
+    private void OnDestroy()
+    {
+        LeanTween.cancel(gameObject);
     }
 
     public enum Team
     {
-        One, Two
+        One, Two,
+        None
     }
 }

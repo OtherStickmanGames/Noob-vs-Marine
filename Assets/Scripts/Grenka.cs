@@ -72,6 +72,7 @@ public class Grenka : MonoBehaviour
             dropedBlock.AddComponent<MeshRenderer>().material = WorldGeneratorInit.Inst.mat;
             dropedBlock.AddComponent<MeshFilter>().mesh = blockGenerator.GenerateMesh(blockID);
             dropedBlock.layer = 10;
+            dropedBlock.transform.SetParent(WorldGeneratorInit.Inst.transform);
 
             var xOffset = Random.Range(-3f, 3f);
             var yOffset = Random.Range(0.1f, 3f);

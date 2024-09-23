@@ -8,6 +8,7 @@ using Random = UnityEngine.Random;
 public class Pathfinder : MonoBehaviour
 {
     [SerializeField] PathPoint pointPrefab;
+    [SerializeField] Transform pointParent;
     [SerializeField] int startY = 10;
     [SerializeField] int widthMap = 32;
     [SerializeField] int heightMap = 32;
@@ -42,6 +43,7 @@ public class Pathfinder : MonoBehaviour
                     var point = Instantiate(pointPrefab, pos, Quaternion.identity);
                     point.Init(pointWidth, pointheight);
                     point.name += $" {pos}";
+                    point.transform.SetParent(pointParent);
 
                     points.Add(point);
                     pointsByPos.Add(pos, point);

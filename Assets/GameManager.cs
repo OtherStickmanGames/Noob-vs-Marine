@@ -7,7 +7,6 @@ using UnityEngine.Events;
 public class GameManager : MonoBehaviour
 {
     [SerializeField] SpawnTypes spawnTypes;
-    [SerializeField] int teamSize = 8;
     [SerializeField] Character aiCharacterPrefab;
     [SerializeField] Character aiNoobPrefab;
     [SerializeField] Transform spawnPointOne;
@@ -17,6 +16,8 @@ public class GameManager : MonoBehaviour
 
     [Header("GAME SETTINGS")]
     [SerializeField] float respawnDelay = 3f;
+    [SerializeField] int teamSize = 8;
+    [SerializeField] public int needAnniged = 80;
 
     [Header("CAMERA'S")]
     [SerializeField] CinemachineVirtualCamera playerFollowCamera;
@@ -24,12 +25,13 @@ public class GameManager : MonoBehaviour
     [SerializeField] CinemachineVirtualCamera chooseTeamCamera;
 
     [Header("PLAYERS TEAMABLE")]
-    [SerializeField] GameObject marinePlayer;
-    [SerializeField] GameObject noobPlayer;
+    [SerializeField] Player marinePlayer;
+    [SerializeField] Player noobPlayer;
 
     public CinemachineVirtualCamera PlayerFollowCamera => playerFollowCamera;
     public CinemachineVirtualCamera RagdollFollowCamera => ragdollFollowCamera;
     public Character.Team ChoosedTeam { get; set; }
+    public Character.Team EnemyTeam { get; set; }
 
     public List<Character> allPlayers = new List<Character>();
     public Dictionary<Character.Team, int> annigedCounter = new Dictionary<Character.Team, int>();
@@ -47,8 +49,8 @@ public class GameManager : MonoBehaviour
         annigedCounter.Add(Character.Team.One, 0);
         annigedCounter.Add(Character.Team.Two, 0);
 
-        marinePlayer.SetActive(false);
-        noobPlayer.SetActive(false);
+        marinePlayer.gameObject.SetActive(false);
+        noobPlayer.gameObject.SetActive(false);
 
         EventsHolder.onPlayerAnySpawned.AddListener(PlayerAny_Spawned);
         EventsHolder.characterAnniged.AddListener(Character_Anniged);
@@ -61,7 +63,19 @@ public class GameManager : MonoBehaviour
 
     private void Team_Choosed(Character.Team team)
     {
+        ChoosedTeam = team;
         onTeamChoosed?.Invoke(team);
+
+        switch (ChoosedTeam)
+        {
+            case Character.Team.One:
+                EnemyTeam = Character.Team.Two;
+                break;
+
+            case Character.Team.Two:
+                EnemyTeam = Character.Team.One;
+                break;
+        }
     }
 
     private void Pathfinder_Availabled()
@@ -70,9 +84,21 @@ public class GameManager : MonoBehaviour
         StartSpawn(spawnPointTwo, Character.Team.Two);
     }
 
-    private void Start()
+    internal void SpawnPlayer()
     {
-        
+        switch (ChoosedTeam)
+        {
+            case Character.Team.One:
+                marinePlayer.gameObject.SetActive(true);
+                break;
+
+            case Character.Team.Two:
+                noobPlayer.gameObject.SetActive(true);
+                break;
+        }
+
+        chooseTeamCamera.Priority = 5;
+        SetCursorVisible(false);
     }
 
     void StartSpawn(Transform spawnPoint, Character.Team team)
@@ -150,11 +176,22 @@ public class GameManager : MonoBehaviour
         var ai = Instantiate(prefab, pos, Quaternion.identity);
         ai.team = team;
         ai.GetComponent<PathfinderAgent>().pathfindAvailable = true;
+        ai.onAnnig += AI_Anniged;
     }
 
     private void PlayerAny_Spawned(Character character)
     {
         allPlayers.Add(character);
+    }
+
+    public int GetPlayerTeamAnniged()
+    {
+        return annigedCounter[ChoosedTeam];
+    }
+
+    public int GetEnemyTeamAnniged()
+    {
+        return annigedCounter[EnemyTeam];
     }
 
     private void Update()
@@ -165,6 +202,11 @@ public class GameManager : MonoBehaviour
             Application.Quit();
         }
 #endif
+    }
+
+    public static void SetCursorVisible(bool visible)
+    {
+        Cursor.lockState = visible ? CursorLockMode.None : CursorLockMode.Locked;
     }
 }
 

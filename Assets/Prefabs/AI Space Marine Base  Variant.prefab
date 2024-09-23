@@ -205,6 +205,7 @@ PrefabInstance:
     - {fileID: -1105557888458557921, guid: f54c00b2f84ca4d40afa5f06c85e2e34, type: 3}
     - {fileID: 5350428061489703386, guid: f54c00b2f84ca4d40afa5f06c85e2e34, type: 3}
     - {fileID: 51644975280768661, guid: f54c00b2f84ca4d40afa5f06c85e2e34, type: 3}
+    - {fileID: 347102460906920906, guid: f54c00b2f84ca4d40afa5f06c85e2e34, type: 3}
   m_SourcePrefab: {fileID: 100100000, guid: f54c00b2f84ca4d40afa5f06c85e2e34, type: 3}
 --- !u!1 &3661745570970969718 stripped
 GameObject:

@@ -13,6 +13,14 @@ public class ChoosePlatform : MonoBehaviour
 
     public UnityEvent<ChoosePlatform> onClick;
 
+    private void Start()
+    {
+        foreach (var item in GetComponentsInChildren<Rigidbody>())
+        {
+            item.isKinematic = true;
+            item.GetComponent<Collider>().enabled = false;
+        }
+    }
 
     private void OnMouseDown()
     {
