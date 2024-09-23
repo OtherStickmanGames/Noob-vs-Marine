@@ -178,7 +178,7 @@ public class Character : MonoBehaviour
             if (shotTween != null)
             {
                 LeanTween.cancel(shotTween.uniqueId);
-                print("уху€шил твиньку");
+                //print("уху€шил твиньку");
             }
             shotTween = LeanTween.value(gameObject, v => item.weight = v, 0, weightIK, 0.18f).setOnComplete(() => shotTween = null);
             item.weight = weightIK;

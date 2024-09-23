@@ -37,6 +37,7 @@ public class GameManager : MonoBehaviour
     public List<Character> allPlayers = new List<Character>();
     public Dictionary<Character.Team, int> annigedCounter = new Dictionary<Character.Team, int>();
     public Dictionary<string, CharacterProgressData> charactersProgressData = new Dictionary<string, CharacterProgressData>();
+    public string playerName = "Ты";
 
     public static GameManager Instance;
 
@@ -107,11 +108,17 @@ public class GameManager : MonoBehaviour
         player.gameObject.SetActive(true);
         player.Character.onAnnig += Player_Anniged;
         player.Character.onDisappear.AddListener(Player_Disappeared);
+        player.Character.nickname = playerName;
         playerFollowCamera.Follow = player.CameraTarget;
         ragdollFollowCamera.Follow = player.PelvisBone;
         ragdollFollowCamera.LookAt = player.PelvisBone;
         chooseTeamCamera.Priority = 5;
         RagdollFollowCamera.Priority = 9;
+
+        if (!charactersProgressData.ContainsKey(playerName))
+        {
+            charactersProgressData.Add(playerName, new CharacterProgressData(playerName));
+        }
 
         SetCursorVisible(false);
     }
@@ -129,7 +136,12 @@ public class GameManager : MonoBehaviour
             return;
 
         annigedCounter[player.team]++;
-        charactersProgressData[damager.nickname].enemyAnniged++;
+        charactersProgressData[player.nickname].anniged++;
+        if (player != damager)
+        {
+            charactersProgressData[damager.nickname].enemyAnniged++;
+        }
+        
         CheckGameComplete();
     }
 
@@ -171,6 +183,7 @@ public class GameManager : MonoBehaviour
             return;
 
         charactersProgressData[character.nickname].anniged++;
+        print($"Damager {damager.nickname} ### {character.nickname}");
         charactersProgressData[damager.nickname].enemyAnniged++;
         annigedCounter[character.team]++;
         CheckGameComplete();
@@ -266,6 +279,7 @@ public class GameManager : MonoBehaviour
         {
             GameComplete = true;
             chooseTeamCamera.Priority = 12;
+            SetCursorVisible(true);
         }
     }
 

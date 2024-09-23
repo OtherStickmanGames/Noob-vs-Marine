@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine.UI;
 using UnityEngine;
+using System.Linq;
 using TMPro;
 
 public class UI : MonoBehaviour
@@ -25,6 +26,7 @@ public class UI : MonoBehaviour
     [SerializeField] TMP_Text labelCompleteResult;
     [SerializeField] Color defeatColor;
     [SerializeField] Color winColor;
+    [SerializeField] Button btnPlayAgain;
 
     Color labelColor;
     string completeLabel;
@@ -32,6 +34,7 @@ public class UI : MonoBehaviour
     private void Awake()
     {
         btnChooseConfirm.onClick.AddListener(ChooseConfirm_Clicked);
+        btnPlayAgain.onClick.AddListener(PlayAgain_Clicked);
 
         GameManager.Instance.onTeamChoosed.AddListener(Team_Choosed);
         GameManager.Instance.onPlayerAnniged.AddListener(Player_Anniged);
@@ -39,6 +42,11 @@ public class UI : MonoBehaviour
         GameManager.Instance.onEnemyTeamWin.AddListener(EnemyTeam_Winned);
 
         btnChooseConfirm.interactable = false;
+    }
+
+    private void PlayAgain_Clicked()
+    {
+        UnityEngine.SceneManagement.SceneManager.LoadScene(0);
     }
 
     private void Player_Anniged()
@@ -121,11 +129,12 @@ public class UI : MonoBehaviour
         Clear();
 
         var datas = GameManager.Instance.charactersProgressData;
+        var info = datas.Select(d => d.Value).OrderBy(d => d.anniged).OrderByDescending(d => d.enemyAnniged);
 
-        foreach (var data in datas)
+        foreach (var data in info)
         {
             var item = Instantiate(completeGameItemPrefab, itemCompleteParent);
-            item.Init(data.Key, data.Value.anniged, data.Value.enemyAnniged);
+            item.Init(data.name, data.anniged, data.enemyAnniged);
         }
 
     }
