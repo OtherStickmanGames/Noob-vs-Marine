@@ -8,7 +8,8 @@ public class HealthComponent : MonoBehaviour
     [SerializeField] float maxHeath = 100;
     public float MaxValue => maxHeath;
 
-    public Action<HealthComponent> valueChanged;
+    public Action<HealthComponent, Character> valueChanged;
+    public Character LastDamager { get; set; }
 
     public void Init(float maxHealth)
     {
@@ -22,7 +23,7 @@ public class HealthComponent : MonoBehaviour
         set
         {
             this.value = Mathf.Clamp(value, 0, float.MaxValue);
-            valueChanged?.Invoke(this);
+            valueChanged?.Invoke(this, LastDamager);
         } 
     }
 

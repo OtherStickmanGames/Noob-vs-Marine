@@ -13,12 +13,17 @@ public class Grenka : MonoBehaviour
     [SerializeField] int damage = 50;
     [SerializeField] int radius = 5;
 
+    Character owner;
     bool wasContact;
     float lifeTime;
 
     public static List<GameObject> debris = new List<GameObject>();
 
    
+    public void Init(Character character)
+    {
+        owner = character;
+    }
 
     private void Update()
     {
@@ -59,6 +64,7 @@ public class Grenka : MonoBehaviour
         foreach (var character in chars)
         {
             character.healthComponent.Value -= damage;
+            character.healthComponent.LastDamager = owner;
         }
 
         if (destroyedBlocks.Count < 11)

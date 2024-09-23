@@ -120,6 +120,14 @@ public class UI : MonoBehaviour
 
         Clear();
 
+        var datas = GameManager.Instance.charactersProgressData;
+
+        foreach (var data in datas)
+        {
+            var item = Instantiate(completeGameItemPrefab, itemCompleteParent);
+            item.Init(data.Key, data.Value.anniged, data.Value.enemyAnniged);
+        }
+
     }
 
     private void Clear()

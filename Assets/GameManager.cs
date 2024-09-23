@@ -123,12 +123,13 @@ public class GameManager : MonoBehaviour
         SetCursorVisible(true);
     }
 
-    private void Player_Anniged(Character player)
+    private void Player_Anniged(Character player, Character damager)
     {
         if (GameComplete)
             return;
 
         annigedCounter[player.team]++;
+        charactersProgressData[damager.nickname].enemyAnniged++;
         CheckGameComplete();
     }
 
@@ -150,6 +151,10 @@ public class GameManager : MonoBehaviour
             }
 
             var nickname = $"Игрочелик_{Random.Range(0, 9)}{Random.Range(0, 9)}";
+            while (charactersProgressData.ContainsKey(nickname))
+            {
+                nickname = $"Игрочелик_{Random.Range(0, 9)}{Random.Range(0, 9)}";
+            }
             var randomOffset = Random.insideUnitCircle * 18f;
             var pos = spawnPoint.position + new Vector3(randomOffset.x, 0, randomOffset.y);
             var ai = Instantiate(prefab, pos, Quaternion.identity);
@@ -160,11 +165,13 @@ public class GameManager : MonoBehaviour
         }
     }
 
-    private void AI_Anniged(Character character)
+    private void AI_Anniged(Character character, Character damager)
     {
         if (GameComplete)
             return;
 
+        charactersProgressData[character.nickname].anniged++;
+        charactersProgressData[damager.nickname].enemyAnniged++;
         annigedCounter[character.team]++;
         CheckGameComplete();
     }
@@ -179,13 +186,14 @@ public class GameManager : MonoBehaviour
         {
             yield return new WaitForSeconds(respawnDelay);
 
-            Respawn(character.team);
+            Respawn(character);
         }
     }
 
-    void Respawn(Character.Team team)
+    void Respawn(Character character)
     {
         Character prefab = null;
+        var team = character.team;
 
         switch (team)
         {
@@ -215,6 +223,7 @@ public class GameManager : MonoBehaviour
         ai.team = team;
         ai.GetComponent<PathfinderAgent>().pathfindAvailable = true;
         ai.onAnnig += AI_Anniged;
+        ai.nickname = character.nickname;
     }
 
     private void PlayerAny_Spawned(Character character)

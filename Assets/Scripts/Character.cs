@@ -44,7 +44,7 @@ public class Character : MonoBehaviour
     
 
     public System.Action<bool> onStunChange;
-    public System.Action<Character> onAnnig;
+    public System.Action<Character, Character> onAnnig;
     public UnityEvent onDisappear;
 
     private float _rotationVelocity;
@@ -90,13 +90,13 @@ public class Character : MonoBehaviour
         }
     }
 
-    private void Health_Changed(HealthComponent health)
+    private void Health_Changed(HealthComponent health, Character damager)
     {
         if (health.Value <= 0 && !IsAnig)
         {
             IsAnig = true;
 
-            onAnnig?.Invoke(this);
+            onAnnig?.Invoke(this, damager);
             EventsHolder.characterAnniged?.Invoke(this);
 
             DisappearTimer();
@@ -271,6 +271,7 @@ public class Character : MonoBehaviour
     public void Anim_ThrowGrenka()
     {
         var grenka = Instantiate(grenkaPrefab, RightHandBone.position, Quaternion.identity);
+        grenka.Init(this);
         var body = grenka.GetComponent<Rigidbody>();
         grenka.transform.forward = grenkaDirPoint.forward;
         //grenka.transform.rotation = Quaternion.Euler(grenka.transform.rotation.eulerAngles.x + offsetGrenkaAngle, grenka.transform.rotation.eulerAngles.y, 0);

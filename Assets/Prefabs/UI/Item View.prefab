@@ -54,8 +54,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   name: {fileID: 5192179271683970711}
-  anniged: {fileID: 5192179270747989364}
-  enemyAnniged: {fileID: 5192179271571131433}
+  anniged: {fileID: 5192179271571131433}
+  enemyAnniged: {fileID: 5192179270747989364}
 --- !u!222 &5192179270671279066
 CanvasRenderer:
   m_ObjectHideFlags: 0

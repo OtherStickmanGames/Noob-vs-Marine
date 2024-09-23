@@ -9,6 +9,7 @@ public class Projectile : MonoBehaviour
     public float speed = 10;
 
     Transform characterTransform;
+    Character owner;
     RaycastHit raycastHit;
     Vector3 dir;
     Vector3 raycastDir;
@@ -24,6 +25,7 @@ public class Projectile : MonoBehaviour
 
     public void Init(Vector3 dir, Character player)
     {
+        owner = player;
         this.dir = dir;
         characterTransform = player.transform;
         characterSpeed = player.characterController.velocity.magnitude;
@@ -64,6 +66,7 @@ public class Projectile : MonoBehaviour
                 var health = raycastHit.transform.GetComponent<HealthComponent>();
                 if (!health)
                     health = raycastHit.transform.GetComponentInParent<HealthComponent>();
+                health.LastDamager = owner;
                 health.Value -= damage;
                 health.valueChanged += Health_Changed;
             }
@@ -119,7 +122,7 @@ public class Projectile : MonoBehaviour
         previousPos = transform.position;
     }
 
-    private void Health_Changed(HealthComponent health)
+    private void Health_Changed(HealthComponent health, Character damager)
     {
         if(health.Value <= 0)
         {
