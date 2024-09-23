@@ -9,9 +9,6 @@ using UnityEngine.InputSystem;
 namespace StarterAssets
 {
     [RequireComponent(typeof(CharacterController))]
-#if ENABLE_INPUT_SYSTEM && STARTER_ASSETS_PACKAGES_CHECKED
-    [RequireComponent(typeof(PlayerInput))]
-#endif
     public class ThirdPersonController : MonoBehaviour
     {
         [Header("Player")]
@@ -99,9 +96,9 @@ namespace StarterAssets
         private int _animIDMotionSpeed;
 
 #if ENABLE_INPUT_SYSTEM && STARTER_ASSETS_PACKAGES_CHECKED
-        private PlayerInput _playerInput;
+        [ReadOnlyField] public PlayerInput _playerInput;
 #endif
-        private Animator _animator;
+        [ReadOnlyField] public Animator _animator;
         private CharacterController _controller;
         private StarterAssetsInputs _input;
         private GameObject _mainCamera;
@@ -131,18 +128,26 @@ namespace StarterAssets
             {
                 _mainCamera = GameObject.FindGameObjectWithTag("MainCamera");
             }
+
+            //_playerInput = FindObjectOfType<PlayerInput>();
         }
 
         private void Start()
         {
             _cinemachineTargetYaw = CinemachineCameraTarget.transform.rotation.eulerAngles.y;
-            
-            _hasAnimator = TryGetComponent(out _animator);
+
+            TryGetComponent(out _animator);
+            if (!_animator)
+            {
+                _animator = GetComponentInChildren<Animator>();
+            }
+            _hasAnimator = _animator != null;
+
             _controller = GetComponent<CharacterController>();
-            _input = GetComponent<StarterAssetsInputs>();
+            _input = FindObjectOfType<StarterAssetsInputs>();
             character = GetComponent<Character>();
 #if ENABLE_INPUT_SYSTEM && STARTER_ASSETS_PACKAGES_CHECKED
-            _playerInput = GetComponent<PlayerInput>();
+            _playerInput = FindObjectOfType<PlayerInput>(); //GetComponent<PlayerInput>();
 #else
 			Debug.LogError( "Starter Assets package is missing dependencies. Please use Tools/Starter Assets/Reinstall Dependencies to fix it");
 #endif
@@ -159,7 +164,13 @@ namespace StarterAssets
             if (character.IsStun)
                 return;
 
-            _hasAnimator = TryGetComponent(out _animator);
+            TryGetComponent(out _animator);
+            if (!_animator)
+            {
+                _animator = GetComponentInChildren<Animator>();
+            }
+            _hasAnimator = _animator != null;
+
 
             JumpAndGravity();
             GroundedCheck();

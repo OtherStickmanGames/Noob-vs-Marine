@@ -8,7 +8,10 @@ public class UI : MonoBehaviour
 {
     [SerializeField] GameObject chooseTeamView;
     [SerializeField] GameObject teamProgress;
+    [SerializeField] GameObject chooseTeamHeader;
+    [SerializeField] GameObject completeGameView;
     [SerializeField] Button btnChooseConfirm;
+    [SerializeField] Transform aim;
 
     [Header("TEAM COUNTERS")]
     [SerializeField] TMP_Text playerTeamCounter;
@@ -16,21 +19,39 @@ public class UI : MonoBehaviour
     [SerializeField] ProgressBar playerTeamProgress;
     [SerializeField] ProgressBar enemyTeamProgress;
 
-    [SerializeField] Transform aim;
+    [Header("COMPLETE GAME")]
+    [SerializeField] Transform itemCompleteParent;
+    [SerializeField] CompleteGameItemView completeGameItemPrefab;
+    [SerializeField] TMP_Text labelCompleteResult;
+    [SerializeField] Color defeatColor;
+    [SerializeField] Color winColor;
+
+    Color labelColor;
+    string completeLabel;
 
     private void Awake()
     {
         btnChooseConfirm.onClick.AddListener(ChooseConfirm_Clicked);
 
         GameManager.Instance.onTeamChoosed.AddListener(Team_Choosed);
+        GameManager.Instance.onPlayerAnniged.AddListener(Player_Anniged);
+        GameManager.Instance.onPlayerTeamWin.AddListener(PlayerTeam_Winned);
+        GameManager.Instance.onEnemyTeamWin.AddListener(EnemyTeam_Winned);
 
         btnChooseConfirm.interactable = false;
+    }
+
+    private void Player_Anniged()
+    {
+        chooseTeamView.SetActive(true);
+        chooseTeamHeader.SetActive(false);
     }
 
     private void Start()
     {
         chooseTeamView.SetActive(true);
         teamProgress.SetActive(false);
+        completeGameView.SetActive(false);
 
         var targetAnniged = GameManager.Instance.needAnniged;
         playerTeamCounter.SetText($"{targetAnniged}");
@@ -73,5 +94,39 @@ public class UI : MonoBehaviour
 
         playerTeamCounter.SetText($"{needAnniged - playerTeamAnniged}");
         enemyTeamCounter.SetText($"{needAnniged - enemyTeamAnniged}");
+    }
+
+    private void EnemyTeam_Winned()
+    {
+        completeLabel = "œŒ–¿∆≈Õ»≈";
+        labelColor = defeatColor;
+        ShowCompleteView();
+    }
+
+    private void PlayerTeam_Winned()
+    {
+        completeLabel = "œŒ¡≈ƒ¿";
+        labelColor = winColor;
+        ShowCompleteView();
+    }
+
+    private void ShowCompleteView()
+    {
+        completeGameView.SetActive(true);
+        chooseTeamView.SetActive(false);
+
+        labelCompleteResult.color = labelColor;
+        labelCompleteResult.SetText(completeLabel);
+
+        Clear();
+
+    }
+
+    private void Clear()
+    {
+        foreach (Transform item in itemCompleteParent)
+        {
+            Destroy(item.gameObject);
+        }
     }
 }

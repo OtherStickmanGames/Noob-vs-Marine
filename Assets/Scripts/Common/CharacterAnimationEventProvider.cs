@@ -1,3 +1,4 @@
+using StarterAssets;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
@@ -5,16 +6,23 @@ using UnityEngine;
 public class CharacterAnimationEventProvider : MonoBehaviour
 {
     [SerializeField] MoveComponent moveComponent;
+    [SerializeField] ThirdPersonController thirdPersonController;
     [SerializeField] Character character;
 
     private void OnFootstep(AnimationEvent animationEvent)
     {
-        moveComponent.OnFootstep(animationEvent);
+        if (moveComponent)
+            moveComponent.OnFootstep(animationEvent);
+        if (thirdPersonController)
+            thirdPersonController.OnFootstep(animationEvent);
     }
 
     private void OnLand(AnimationEvent animationEvent)
     {
-        moveComponent.OnLand(animationEvent);
+        if (moveComponent)
+            moveComponent.OnLand(animationEvent);
+        if (thirdPersonController)
+            thirdPersonController.OnLand(animationEvent);
     }
 
     public void AnimEvent_ExitThrowGrenka()

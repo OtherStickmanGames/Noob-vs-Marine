@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using Cinemachine;
+using StarterAssets;
 using UnityEngine;
 
 public class Player : MonoBehaviour
@@ -10,6 +11,8 @@ public class Player : MonoBehaviour
     [SerializeField] Transform cameraTarget;
 
     public Transform CameraTarget => cameraTarget;
+    public Transform PelvisBone => pelvisBone;
+    public Character Character => character;
 
     CinemachineVirtualCamera playerFollowCamera;
     CinemachineVirtualCamera ragdollFollowCamera;
@@ -21,7 +24,7 @@ public class Player : MonoBehaviour
 
         character.onStunChange += Stun_Changed;
 
-        
+        Character.SetInput(FindObjectOfType<StarterAssetsInputs>());
     }
 
     private void Start()

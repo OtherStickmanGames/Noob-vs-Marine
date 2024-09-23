@@ -32,13 +32,18 @@ public class GameManager : MonoBehaviour
     public CinemachineVirtualCamera RagdollFollowCamera => ragdollFollowCamera;
     public Character.Team ChoosedTeam { get; set; }
     public Character.Team EnemyTeam { get; set; }
+    public bool GameComplete { get; set; }
 
     public List<Character> allPlayers = new List<Character>();
     public Dictionary<Character.Team, int> annigedCounter = new Dictionary<Character.Team, int>();
+    public Dictionary<string, CharacterProgressData> charactersProgressData = new Dictionary<string, CharacterProgressData>();
 
     public static GameManager Instance;
 
     public UnityEvent<Character.Team> onTeamChoosed;
+    public UnityEvent onPlayerAnniged;
+    public UnityEvent onPlayerTeamWin;
+    public UnityEvent onEnemyTeamWin;
 
     
 
@@ -86,19 +91,45 @@ public class GameManager : MonoBehaviour
 
     internal void SpawnPlayer()
     {
+        Player playerPrefab = default;
         switch (ChoosedTeam)
         {
             case Character.Team.One:
-                marinePlayer.gameObject.SetActive(true);
+                playerPrefab = marinePlayer;
                 break;
 
             case Character.Team.Two:
-                noobPlayer.gameObject.SetActive(true);
+                playerPrefab = noobPlayer;
                 break;
         }
 
+        var player = Instantiate(playerPrefab, playerPrefab.transform.position, Quaternion.identity);
+        player.gameObject.SetActive(true);
+        player.Character.onAnnig += Player_Anniged;
+        player.Character.onDisappear.AddListener(Player_Disappeared);
+        playerFollowCamera.Follow = player.CameraTarget;
+        ragdollFollowCamera.Follow = player.PelvisBone;
+        ragdollFollowCamera.LookAt = player.PelvisBone;
         chooseTeamCamera.Priority = 5;
+        RagdollFollowCamera.Priority = 9;
+
         SetCursorVisible(false);
+    }
+
+    private void Player_Disappeared()
+    {
+        chooseTeamCamera.Priority = 12;
+        onPlayerAnniged?.Invoke();
+        SetCursorVisible(true);
+    }
+
+    private void Player_Anniged(Character player)
+    {
+        if (GameComplete)
+            return;
+
+        annigedCounter[player.team]++;
+        CheckGameComplete();
     }
 
     void StartSpawn(Transform spawnPoint, Character.Team team)
@@ -118,17 +149,24 @@ public class GameManager : MonoBehaviour
                     break;
             }
 
+            var nickname = $"Игрочелик_{Random.Range(0, 9)}{Random.Range(0, 9)}";
             var randomOffset = Random.insideUnitCircle * 18f;
             var pos = spawnPoint.position + new Vector3(randomOffset.x, 0, randomOffset.y);
             var ai = Instantiate(prefab, pos, Quaternion.identity);
             ai.team = team;
-            ai.onAnnig += AI_Anniged; 
+            ai.onAnnig += AI_Anniged;
+            ai.nickname = nickname;
+            charactersProgressData.Add(nickname, new CharacterProgressData(nickname));
         }
     }
 
     private void AI_Anniged(Character character)
     {
+        if (GameComplete)
+            return;
+
         annigedCounter[character.team]++;
+        CheckGameComplete();
     }
 
     private void Character_Anniged(Character character)
@@ -194,6 +232,34 @@ public class GameManager : MonoBehaviour
         return annigedCounter[EnemyTeam];
     }
 
+    private void CheckGameComplete()
+    {
+        if (GameComplete)
+            return;
+
+        var enemyTeamAnniged = GetEnemyTeamAnniged();
+        var playerTeamAnniged = GetPlayerTeamAnniged();
+
+        if (enemyTeamAnniged >= needAnniged)
+        {
+            onPlayerTeamWin?.Invoke();
+            CompleterActions();
+            return;
+        }
+
+        if (playerTeamAnniged >= needAnniged)
+        {
+            onEnemyTeamWin?.Invoke();
+            CompleterActions();
+        }
+
+        void CompleterActions()
+        {
+            GameComplete = true;
+            chooseTeamCamera.Priority = 12;
+        }
+    }
+
     private void Update()
     {
 #if UNITY_STANDALONE && !UNITY_EDITOR
@@ -207,6 +273,19 @@ public class GameManager : MonoBehaviour
     public static void SetCursorVisible(bool visible)
     {
         Cursor.lockState = visible ? CursorLockMode.None : CursorLockMode.Locked;
+    }
+}
+
+[System.Serializable]
+public class CharacterProgressData
+{
+    public string name;
+    public int enemyAnniged;
+    public int anniged;
+
+    public CharacterProgressData(string nickname)
+    {
+        name = nickname;
     }
 }
 

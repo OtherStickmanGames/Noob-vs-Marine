@@ -4,6 +4,7 @@ using StarterAssets;
 using UnityEngine;
 using UnityEngine.Animations.Rigging;
 using System.Linq;
+using UnityEngine.Events;
 
 public class Character : MonoBehaviour
 {
@@ -34,14 +35,17 @@ public class Character : MonoBehaviour
     LTDescr shotTween;
 
     public RaycastHit[] shotHits;
+    public Ray shotRay;
+    public Vector3 grenkaDir;
+    public string nickname;
     public bool IsStun;
     public bool IsShot;
     public bool IsAnig;
-    public Ray shotRay;
-    public Vector3 grenkaDir;
+    
 
     public System.Action<bool> onStunChange;
     public System.Action<Character> onAnnig;
+    public UnityEvent onDisappear;
 
     private float _rotationVelocity;
 
@@ -61,7 +65,7 @@ public class Character : MonoBehaviour
         {
             animator = GetComponentInChildren<Animator>();
         }
-        _input = GetComponent<StarterAssetsInputs>();
+        
         characterController = GetComponent<CharacterController>();
         healthComponent = GetComponent<HealthComponent>();
 
@@ -423,8 +427,12 @@ public class Character : MonoBehaviour
                 velocityLimitTimer += 0.5f;
             }
 
+            yield return new WaitForSeconds(1.8f);
+
+            onDisappear?.Invoke();
+
             //print("Начинаем отсчет исчезновения");
-            yield return new WaitForSeconds(5f);
+            yield return new WaitForSeconds(3f);
 
             foreach (var body in bodyparts)
             {
@@ -442,6 +450,11 @@ public class Character : MonoBehaviour
             //else
             //    DisappearTimer();
         }
+    }
+
+    public void SetInput(StarterAssetsInputs input)
+    {
+        _input = input;
     }
 
     private void OnDestroy()
