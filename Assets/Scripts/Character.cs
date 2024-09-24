@@ -111,7 +111,7 @@ public class Character : MonoBehaviour
         {
             var crossPos = new Vector2(Screen.width / 2, Screen.height / 1.58f);
 
-            shotRay = Camera.main.ScreenPointToRay(crossPos);
+            shotRay = Camera.main.ScreenPointToRay(crossPos + (Random.insideUnitCircle * 7));
 
             IsShot = _input.shoting;
 
