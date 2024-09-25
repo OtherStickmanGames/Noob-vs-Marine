@@ -102,11 +102,11 @@ sealed class WorldGeneratorInit : MonoBehaviour
             print("Generate Complete");
             worldCreated?.Invoke();
             EventsHolder.onWorldGenerated?.Invoke();
-
+            var height = 100;
             var mapWidth = Mathf.FloorToInt((float)map.width / size) * size;
             for (int x = -size; x <= mapWidth + size; x += size)
             {
-                for (int y = 0; y < 130; y += size)
+                for (int y = 0; y < height; y += size)
                 {
                     for (int z = -size; z <= mapWidth + size; z += mapWidth + size)
                     {
@@ -126,7 +126,7 @@ sealed class WorldGeneratorInit : MonoBehaviour
 
             for (int x = -size; x <= mapWidth + size; x += mapWidth + size)
             {
-                for (int y = 0; y < 130; y += size)
+                for (int y = 0; y < height; y += size)
                 {
                     for (int z = -size; z <= mapWidth + size; z += size)
                     {
