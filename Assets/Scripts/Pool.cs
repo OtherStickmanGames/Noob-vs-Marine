@@ -7,23 +7,27 @@ public class Pool : MonoBehaviour
     //[Header("Booms")]
     [SerializeField] AudioSource boomSoundPrefab;
     [SerializeField] AudioSource grenkaLandedPrefab;
-    [SerializeField] AudioSource soundPrefab;
+    [SerializeField] AudioSource soundPrefab; 
 
     [Space]
 
     [SerializeField] ParticleSystem hitStoneEffectPrefab;
+    [SerializeField] ParticleSystem explosionPrefab;
 
     static private ObjectPool<AudioSource> boomSoundPool;
     static private ObjectPool<AudioSource> grenkaLandedSoundPool;
     static private ObjectPool<AudioSource> soundsPool;
     static private ObjectPool<ParticleSystem> hitStoneEffectsPool;
+    static private ObjectPool<ParticleSystem> explossionEffectsPool;
+
 
     private void Start()
     {
         boomSoundPool = new ObjectPool<AudioSource>(boomSoundPrefab, 30, transform);
         grenkaLandedSoundPool = new ObjectPool<AudioSource>(grenkaLandedPrefab, 10, transform);
         soundsPool = new ObjectPool<AudioSource>(soundPrefab, 30, transform);
-        hitStoneEffectsPool = new ObjectPool<ParticleSystem>(hitStoneEffectPrefab, 100, transform);
+        hitStoneEffectsPool = new ObjectPool<ParticleSystem>(hitStoneEffectPrefab, 300, transform);
+        explossionEffectsPool = new ObjectPool<ParticleSystem>(explosionPrefab, 15, transform);
     }
 
     static int boomAudioProirity;
@@ -53,6 +57,11 @@ public class Pool : MonoBehaviour
     {
         particleEffect = hitStoneEffectsPool.Get(pos);
         return particleEffect;
+    }
+
+    public static ParticleSystem GetExplossion(Vector3 pos)
+    {
+        return explossionEffectsPool.Get(pos);
     }
 }
 

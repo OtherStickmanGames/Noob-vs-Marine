@@ -137,7 +137,7 @@ public class Character : MonoBehaviour
 
             if (Input.GetKeyDown(KeyCode.H))
             {
-                transform.position += Vector3.up * 80;
+                transform.position += Vector3.up * 10;
             }
         }
 
@@ -151,7 +151,7 @@ public class Character : MonoBehaviour
             Idle();
         }
 
-        if(bodyparts[0].transform.position.y < -300 && !IsAnig)
+        if(bodyparts[0].transform.position.y < -50 && !IsAnig)
         {
             IsAnig = true;
 
@@ -518,9 +518,14 @@ public class Character : MonoBehaviour
 
             var length = destroyedBlocks.Count;
 
+
             if (distToCamera > 50)
             {
                 length = Mathf.Clamp(length, 0, 8);
+            }
+            else
+            {
+                length = Mathf.Clamp(length, 0, 30);
             }
 
             DestructedBlockData data;

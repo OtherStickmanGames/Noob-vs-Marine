@@ -27,6 +27,7 @@ public class GameManager : MonoBehaviour
     [Header("PLAYERS TEAMABLE")]
     [SerializeField] Player marinePlayer;
     [SerializeField] Player noobPlayer;
+    [SerializeField] GameObject chooseTeamPlatforms;
 
     public CinemachineVirtualCamera PlayerFollowCamera => playerFollowCamera;
     public CinemachineVirtualCamera RagdollFollowCamera => ragdollFollowCamera;
@@ -42,15 +43,19 @@ public class GameManager : MonoBehaviour
 
     public static GameManager Instance;
 
+    [ReadOnlyField] public bool mapGenerated;
+
     [HideInInspector] public UnityEvent<Character.Team> onTeamChoosed;
     [HideInInspector] public UnityEvent onPlayerAnniged;
     [HideInInspector] public UnityEvent onPlayerTeamWin;
     [HideInInspector] public UnityEvent onEnemyTeamWin;
 
-    
+
 
     private void Awake()
     {
+        LeanTween.init(800);
+
         Instance = this;
 
         MainCamera = Camera.main;
@@ -64,12 +69,25 @@ public class GameManager : MonoBehaviour
         EventsHolder.onPlayerAnySpawned.AddListener(PlayerAny_Spawned);
         EventsHolder.characterAnniged.AddListener(Character_Anniged);
 
+
         pathfinder.onAvailable += Pathfinder_Availabled;
 
         chooseTeamLogic.Init();
         chooseTeamLogic.onTeamSelect.AddListener(Team_Choosed);
 
-        LeanTween.init(800);
+        StartCoroutine(Delay());
+
+        IEnumerator Delay()
+        {
+            yield return new WaitForSeconds(0.1f);
+
+            WorldGeneratorInit.Inst.worldCreated += World_Created;
+        }
+    }
+
+    private void World_Created()
+    {
+        mapGenerated = true;
     }
 
     private void Team_Choosed(Character.Team team)
@@ -93,6 +111,11 @@ public class GameManager : MonoBehaviour
     {
         StartSpawn(spawnPointOne, Character.Team.One);
         StartSpawn(spawnPointTwo, Character.Team.Two);
+    }
+
+    public void SetVisibleTeamPlatforms(bool value)
+    {
+        chooseTeamPlatforms.SetActive(value);
     }
 
     internal void SpawnPlayer()
@@ -133,6 +156,7 @@ public class GameManager : MonoBehaviour
         chooseTeamCamera.Priority = 12;
         onPlayerAnniged?.Invoke();
         SetCursorVisible(true);
+        SetVisibleTeamPlatforms(true);
     }
 
     private void Player_Anniged(Character player, Character damager)
@@ -146,7 +170,7 @@ public class GameManager : MonoBehaviour
         {
             charactersProgressData[damager.nickname].enemyAnniged++;
         }
-        
+
         CheckGameComplete();
     }
 

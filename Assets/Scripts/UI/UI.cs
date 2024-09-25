@@ -11,6 +11,7 @@ public class UI : MonoBehaviour
     [SerializeField] GameObject teamProgress;
     [SerializeField] GameObject chooseTeamHeader;
     [SerializeField] GameObject completeGameView;
+    [SerializeField] GameObject waitWorldGenerate;
     [SerializeField] Button btnChooseConfirm;
     [SerializeField] Transform aim;
 
@@ -44,22 +45,12 @@ public class UI : MonoBehaviour
         btnChooseConfirm.interactable = false;
     }
 
-    private void PlayAgain_Clicked()
-    {
-        UnityEngine.SceneManagement.SceneManager.LoadScene(0);
-    }
-
-    private void Player_Anniged()
-    {
-        chooseTeamView.SetActive(true);
-        chooseTeamHeader.SetActive(false);
-    }
-
     private void Start()
     {
         chooseTeamView.SetActive(true);
         teamProgress.SetActive(false);
         completeGameView.SetActive(false);
+        waitWorldGenerate.SetActive(false);
 
         aim.gameObject.SetActive(false);
 
@@ -74,19 +65,50 @@ public class UI : MonoBehaviour
         btnChooseConfirm.interactable = true;
     }
 
+    private void PlayAgain_Clicked()
+    {
+        UnityEngine.SceneManagement.SceneManager.LoadScene(0);
+    }
+
+    private void Player_Anniged()
+    {
+        chooseTeamView.SetActive(true);
+        chooseTeamHeader.SetActive(false);
+    }
+
     private void ChooseConfirm_Clicked()
     {
-        GameManager.Instance.SpawnPlayer();
-
         chooseTeamView.SetActive(false);
-        teamProgress.SetActive(true);
-        aim.gameObject.SetActive(true);
+        GameManager.Instance.SetVisibleTeamPlatforms(false);
+
+        if (GameManager.Instance.mapGenerated)
+        {
+            
+            GameManager.Instance.SpawnPlayer();
+            teamProgress.SetActive(true);
+            aim.gameObject.SetActive(true);
+        }
+        else
+        {
+            waitWorldGenerate.SetActive(true);
+        }
     }
 
     private void Update()
     {
         var crossPos = new Vector2(Screen.width / 2, Screen.height / 1.58f);
         aim.position = crossPos;
+
+        if (waitWorldGenerate.activeInHierarchy)
+        {
+            if (GameManager.Instance.mapGenerated)
+            {
+                waitWorldGenerate.SetActive(false);
+                teamProgress.SetActive(true);
+                aim.gameObject.SetActive(true);
+                GameManager.Instance.SpawnPlayer();
+            }
+        }
 
         CountersUpdate();
     }

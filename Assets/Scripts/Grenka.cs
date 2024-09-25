@@ -8,7 +8,6 @@ public class Grenka : MonoBehaviour
 {
     [SerializeField] float explosionDelay = 0.8f;
     [SerializeField] new Collider collider;
-    [SerializeField] GameObject explossionEffectPrefab;
     [SerializeField] float forceDebris = 18f;
     [SerializeField] int damage = 50;
     [SerializeField] int radius = 5;
@@ -74,7 +73,9 @@ public class Grenka : MonoBehaviour
         boom.Play();
         //AudioSource.PlayClipAtPoint(booms[Random.Range(0, booms.Length)], transform.position);
 
-        Instantiate(explossionEffectPrefab, transform.position, Quaternion.identity);
+        var explossion = Pool.GetExplossion(transform.position);
+        explossion.Play();
+        //Instantiate(explossionEffectPrefab, transform.position, Quaternion.identity);
         List<DestructedBlockData> destroyedBlocks = new List<DestructedBlockData>();
         WorldEditor.Explosion(transform.position, radius, destroyedBlocks);
         var chars = PhysicsExplosioner.Boom(transform.position, 5);

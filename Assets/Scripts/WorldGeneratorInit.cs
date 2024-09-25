@@ -103,28 +103,32 @@ sealed class WorldGeneratorInit : MonoBehaviour
             worldCreated?.Invoke();
             EventsHolder.onWorldGenerated?.Invoke();
 
-            for (int x = -size; x <= map.width + size; x += size)
+            var mapWidth = Mathf.FloorToInt((float)map.width / size) * size;
+            for (int x = -size; x <= mapWidth + size; x += size)
             {
                 for (int y = 0; y < 130; y += size)
                 {
-                    for (int z = -size; z <= map.width + size; z += map.width + size)
+                    for (int z = -size; z <= mapWidth + size; z += mapWidth + size)
                     {
                         int xIdx = Mathf.FloorToInt((float)x / size);
                         int yIdx = Mathf.FloorToInt((float)y / size);
                         int zIdx = Mathf.FloorToInt((float)z / size);
 
-                        chuncks.Add(new Vector3(xIdx, yIdx, zIdx), CreateChunck(x, y, z));
+                        if (!chuncks.ContainsKey(new Vector3(xIdx, yIdx, zIdx)))
+                        {
+                            chuncks.Add(new Vector3(xIdx, yIdx, zIdx), CreateChunck(x, y, z));
+                        }
 
                         yield return null;
                     }
                 }
             }
 
-            for (int x = -size; x <= map.width + size; x += map.width + size)
+            for (int x = -size; x <= mapWidth + size; x += mapWidth + size)
             {
                 for (int y = 0; y < 130; y += size)
                 {
-                    for (int z = -size; z <= map.width + size; z += size)
+                    for (int z = -size; z <= mapWidth + size; z += size)
                     {
                         int xIdx = Mathf.FloorToInt((float)x / size);
                         int yIdx = Mathf.FloorToInt((float)y / size);

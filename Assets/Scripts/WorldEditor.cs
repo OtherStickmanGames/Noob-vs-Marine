@@ -53,7 +53,7 @@ public class WorldEditor : MonoBehaviour
                     int yLocal = (int)(y - chunckPos.y);
                     int zLocal = (int)(z - chunckPos.z);
 
-                    //print($"{xLocal} === {yLocal} === {zLocal}");
+                    //print($"{xLocal} === {yLocal} === {zLocal} ### {chunck.transform.position}");
                     var blockID = chunck.blocks[xLocal, yLocal, zLocal];
                     if(blockID > 0)
                     {
