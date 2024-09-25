@@ -8,7 +8,7 @@ public class CharacterSound : MonoBehaviour
     [SerializeField] AudioSource shootSource;
     [SerializeField] AudioClip loopShoot;
     [SerializeField] AudioClip endShoot;
-    [SerializeField] AudioClip singleShoot;
+    [SerializeField] AudioClip[] singleShoots;
 
     Character character;
     new Camera camera;
@@ -19,16 +19,28 @@ public class CharacterSound : MonoBehaviour
         character = GetComponent<Character>();
 
         camera = Camera.main;
+
+        if (!shootIsLoop && character)
+        {
+            character.onShot += Character_Shooted;
+        }
+    }
+
+    private void Character_Shooted()
+    {
+        shootSource.clip = singleShoots[Random.Range(0, singleShoots.Length)];
+        shootSource.priority = Random.Range(90, 128);
+        shootSource.Play();
     }
 
     private void Update()
     {
-        if (!character)
+        if (!character || !shootIsLoop)
             return;
 
         if (!shootStarted)
         {
-            if (character.IsShot)
+            if (character.IsShot && !character.IsStun)
             {
                 shootStarted = true;
                 shootSource.priority = Random.Range(90, 128);

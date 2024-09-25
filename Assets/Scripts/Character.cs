@@ -5,6 +5,8 @@ using UnityEngine;
 using UnityEngine.Animations.Rigging;
 using System.Linq;
 using UnityEngine.Events;
+using System;
+using Random = UnityEngine.Random;
 
 public class Character : MonoBehaviour
 {
@@ -25,6 +27,12 @@ public class Character : MonoBehaviour
     public int offsetGrenkaAngle = -15;
     public Rigidbody[] bodyparts;
     public bool disableBoneRender;
+
+    [Header("SHOOTING SETTINGS")]
+    [SerializeField] float projectileSpeed = 100;
+
+    [Space(18)]
+
     [ReadOnlyField] public HealthComponent healthComponent;
     [ReadOnlyField] public bool grenkaThrowing;
     [ReadOnlyField] public CharacterController characterController;
@@ -43,8 +51,9 @@ public class Character : MonoBehaviour
     public bool IsAnig;
     
 
-    public System.Action<bool> onStunChange;
-    public System.Action<Character, Character> onAnnig;
+    public Action<bool> onStunChange;
+    public Action<Character, Character> onAnnig;
+    public Action onShot;
     public UnityEvent onDisappear;
 
     private float _rotationVelocity;
@@ -88,6 +97,8 @@ public class Character : MonoBehaviour
         {
             GetComponent<BoneRenderer>().enabled = false;
         }
+
+        InitRigidbodyesCallbacks();
     }
 
     private void Health_Changed(HealthComponent health, Character damager)
@@ -103,15 +114,18 @@ public class Character : MonoBehaviour
         }
     }
 
+    float deltaTime;
     public void Update()
     {
-        fireRate += Time.deltaTime;
+        deltaTime = Time.deltaTime;
+        fireRate += deltaTime;
+        collisionTimer += deltaTime;
 
         if (_input)
         {
             var crossPos = new Vector2(Screen.width / 2, Screen.height / 1.58f);
 
-            shotRay = Camera.main.ScreenPointToRay(crossPos + (Random.insideUnitCircle * 7));
+            shotRay = Camera.main.ScreenPointToRay(crossPos + (Random.insideUnitCircle * 8));
 
             IsShot = _input.shoting;
 
@@ -144,6 +158,11 @@ public class Character : MonoBehaviour
             EventsHolder.characterAnniged?.Invoke(this);
 
             DisappearTimer();
+        }
+
+        if (collisionTimer > 1f)
+        {
+            countDestructions = 0;
         }
 
     }
@@ -261,9 +280,11 @@ public class Character : MonoBehaviour
         {
             var p = Instantiate(projectilePrefab, pPos, Quaternion.identity);
             p.transform.up = dir;
+            p.speed = projectileSpeed;
             p.Init(dir, this);
 
             shotEffect.ToList().ForEach(e => e.Play());
+            onShot?.Invoke();
         }
     }
     
@@ -453,10 +474,69 @@ public class Character : MonoBehaviour
         }
     }
 
-    public void SetInput(StarterAssetsInputs input)
+    void InitRigidbodyesCallbacks()
     {
-        _input = input;
+        foreach (var body in bodyparts)
+        {
+            var component = body.gameObject.AddComponent<RigidbodyCollisionCallback>();
+            component.onCollision += BodyPart_Collisioned;
+        }
     }
+
+    float collisionTimer = 3f;
+    int countDestructions = 0;
+    private void BodyPart_Collisioned(Collision collision)
+    {
+        //if (!GetComponent<Player>())
+        //    return;
+
+        var magnitude = collision.relativeVelocity.magnitude;
+        if (magnitude > 8 && collision.gameObject.layer == LayerMask.NameToLayer("Ground"))
+        {
+            if (countDestructions < 5)
+            {
+                var radius = (int)Mathf.Clamp(magnitude / 10, 0, 30);
+                List<DestructedBlockData> destroyedBlocks = new List<DestructedBlockData>();
+                WorldEditor.Explosion(collision.contacts[0].point, radius, destroyedBlocks);
+                SpawnCollisionEffect(collision, radius, destroyedBlocks);
+                countDestructions++;
+                
+                collisionTimer = 0;
+            }
+  
+        }
+    }
+
+    private void SpawnCollisionEffect(Collision collision, int radius, List<DestructedBlockData> destroyedBlocks)
+    {
+        StartCoroutine(EBALA());
+
+        IEnumerator EBALA()
+        {
+            var point = collision.contacts[0].point;
+            var distToCamera = Vector3.Distance(point, GameManager.Instance.MainCamera.transform.position);
+
+            var length = destroyedBlocks.Count;
+
+            if (distToCamera > 50)
+            {
+                length = Mathf.Clamp(length, 0, 8);
+            }
+
+            DestructedBlockData data;
+            for (int i = 0; i < length; i++)
+            {
+                data = destroyedBlocks[i];
+                var effect = Pool.GetEffect(data.pos);
+                effect.transform.forward = ((point + (collision.contacts[0].normal * radius)) - data.pos).normalized;//collision.contacts[0].normal;
+                effect.Play();
+            }
+
+            yield return null;
+        }
+    }
+
+    public void SetInput(StarterAssetsInputs input) => _input = input;
 
     private void OnDestroy()
     {

@@ -36,7 +36,7 @@ public class Player : MonoBehaviour
 
     private void Stun_Changed(bool value)
     {
-        print($"Ч блять {value} ### {gameObject}");
+        //print($"Ч блять {value} ### {gameObject}");
         if (value)
         {
             ragdollFollowCamera.Priority = 11;

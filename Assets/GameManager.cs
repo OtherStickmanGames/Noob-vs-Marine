@@ -30,27 +30,30 @@ public class GameManager : MonoBehaviour
 
     public CinemachineVirtualCamera PlayerFollowCamera => playerFollowCamera;
     public CinemachineVirtualCamera RagdollFollowCamera => ragdollFollowCamera;
+    public Camera MainCamera { get; set; }
     public Character.Team ChoosedTeam { get; set; }
     public Character.Team EnemyTeam { get; set; }
     public bool GameComplete { get; set; }
 
-    public List<Character> allPlayers = new List<Character>();
+    [ReadOnlyField] public List<Character> allPlayers = new List<Character>();
     public Dictionary<Character.Team, int> annigedCounter = new Dictionary<Character.Team, int>();
     public Dictionary<string, CharacterProgressData> charactersProgressData = new Dictionary<string, CharacterProgressData>();
     public string playerName = "Ты";
 
     public static GameManager Instance;
 
-    public UnityEvent<Character.Team> onTeamChoosed;
-    public UnityEvent onPlayerAnniged;
-    public UnityEvent onPlayerTeamWin;
-    public UnityEvent onEnemyTeamWin;
+    [HideInInspector] public UnityEvent<Character.Team> onTeamChoosed;
+    [HideInInspector] public UnityEvent onPlayerAnniged;
+    [HideInInspector] public UnityEvent onPlayerTeamWin;
+    [HideInInspector] public UnityEvent onEnemyTeamWin;
 
     
 
     private void Awake()
     {
         Instance = this;
+
+        MainCamera = Camera.main;
 
         annigedCounter.Add(Character.Team.One, 0);
         annigedCounter.Add(Character.Team.Two, 0);
@@ -65,6 +68,8 @@ public class GameManager : MonoBehaviour
 
         chooseTeamLogic.Init();
         chooseTeamLogic.onTeamSelect.AddListener(Team_Choosed);
+
+        LeanTween.init(800);
     }
 
     private void Team_Choosed(Character.Team team)
@@ -147,33 +152,41 @@ public class GameManager : MonoBehaviour
 
     void StartSpawn(Transform spawnPoint, Character.Team team)
     {
-        for (int i = 0; i < teamSize; i++)
+        StartCoroutine(Async());
+
+        IEnumerator Async()
         {
-            Character prefab = null;
-
-            switch (team)
+            for (int i = 0; i < teamSize; i++)
             {
-                case Character.Team.Two:
-                    prefab = aiNoobPrefab;
-                    break;
+                Character prefab = null;
 
-                case Character.Team.One:
-                    prefab = aiCharacterPrefab;
-                    break;
-            }
+                switch (team)
+                {
+                    case Character.Team.Two:
+                        prefab = aiNoobPrefab;
+                        break;
 
-            var nickname = $"Игрочелик_{Random.Range(0, 9)}{Random.Range(0, 9)}";
-            while (charactersProgressData.ContainsKey(nickname))
-            {
-                nickname = $"Игрочелик_{Random.Range(0, 9)}{Random.Range(0, 9)}";
+                    case Character.Team.One:
+                        prefab = aiCharacterPrefab;
+                        break;
+                }
+
+                var nickname = $"Игрочелик_{charactersProgressData.Count}";
+                //var nickname = $"Игрочелик_{Random.Range(0, 15)}{Random.Range(0, 15)}";
+                //while (charactersProgressData.ContainsKey(nickname))
+                //{
+                //    nickname = $"Игрочелик_{Random.Range(0, 15)}{Random.Range(0, 15)}";
+                //}
+                var randomOffset = Random.insideUnitCircle * 18f;
+                var pos = spawnPoint.position + new Vector3(randomOffset.x, 0, randomOffset.y);
+                var ai = Instantiate(prefab, pos, Quaternion.identity);
+                ai.team = team;
+                ai.onAnnig += AI_Anniged;
+                ai.nickname = nickname;
+                charactersProgressData.Add(nickname, new CharacterProgressData(nickname));
+
+                yield return null;
             }
-            var randomOffset = Random.insideUnitCircle * 18f;
-            var pos = spawnPoint.position + new Vector3(randomOffset.x, 0, randomOffset.y);
-            var ai = Instantiate(prefab, pos, Quaternion.identity);
-            ai.team = team;
-            ai.onAnnig += AI_Anniged;
-            ai.nickname = nickname;
-            charactersProgressData.Add(nickname, new CharacterProgressData(nickname));
         }
     }
 

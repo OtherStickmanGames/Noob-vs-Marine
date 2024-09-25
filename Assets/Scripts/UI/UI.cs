@@ -61,6 +61,8 @@ public class UI : MonoBehaviour
         teamProgress.SetActive(false);
         completeGameView.SetActive(false);
 
+        aim.gameObject.SetActive(false);
+
         var targetAnniged = GameManager.Instance.needAnniged;
         playerTeamCounter.SetText($"{targetAnniged}");
         enemyTeamCounter.SetText($"{targetAnniged}");
@@ -78,6 +80,7 @@ public class UI : MonoBehaviour
 
         chooseTeamView.SetActive(false);
         teamProgress.SetActive(true);
+        aim.gameObject.SetActive(true);
     }
 
     private void Update()
@@ -122,6 +125,8 @@ public class UI : MonoBehaviour
     {
         completeGameView.SetActive(true);
         chooseTeamView.SetActive(false);
+        btnChooseConfirm.gameObject.SetActive(false);
+        aim.gameObject.SetActive(false);
 
         labelCompleteResult.color = labelColor;
         labelCompleteResult.SetText(completeLabel);

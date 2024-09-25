@@ -13,6 +13,11 @@ public class Grenka : MonoBehaviour
     [SerializeField] int damage = 50;
     [SerializeField] int radius = 5;
 
+    [Space]
+
+    [SerializeField] AudioClip grenkaThrow;
+    [SerializeField] AudioClip[] booms;
+
     Character owner;
     bool wasContact;
     float lifeTime;
@@ -23,6 +28,9 @@ public class Grenka : MonoBehaviour
     public void Init(Character character)
     {
         owner = character;
+
+        var throwSound = Pool.GetSound(grenkaThrow, transform.position);
+        throwSound.Play();
     }
 
     private void Update()
@@ -40,8 +48,11 @@ public class Grenka : MonoBehaviour
             //print(collision.gameObject + "   " + lifeTime);
             wasContact = true;
 
+            var landedSound = Pool.GetGrenkaLandedSound(transform.position);
+            landedSound.Play();
+
             StartCoroutine(Delay());
-            //LeanTween.delayedCall(explosionDelay, Explosion);
+            
             IEnumerator Delay()
             {
                 yield return new WaitForSeconds(explosionDelay);
@@ -56,8 +67,15 @@ public class Grenka : MonoBehaviour
     private void Explosion()
     {
         //print("Áäûù!");
+        
+        var clip = booms[Random.Range(0, booms.Length)];
+        var boom = Pool.GetBoomSound(transform.position);
+        boom.clip = clip;
+        boom.Play();
+        //AudioSource.PlayClipAtPoint(booms[Random.Range(0, booms.Length)], transform.position);
+
         Instantiate(explossionEffectPrefab, transform.position, Quaternion.identity);
-        List<byte> destroyedBlocks = new List<byte>();
+        List<DestructedBlockData> destroyedBlocks = new List<DestructedBlockData>();
         WorldEditor.Explosion(transform.position, radius, destroyedBlocks);
         var chars = PhysicsExplosioner.Boom(transform.position, 5);
 
@@ -73,7 +91,7 @@ public class Grenka : MonoBehaviour
         DropedBlockGenerator blockGenerator = new DropedBlockGenerator();
         for (int i = 0; i < 11; i++)
         {
-            var blockID = destroyedBlocks[Random.Range(0, destroyedBlocks.Count)];
+            var blockID = destroyedBlocks[Random.Range(0, destroyedBlocks.Count)].ID;
             var dropedBlock = new GameObject($"Droped Block - {blockID}");
             dropedBlock.AddComponent<MeshRenderer>().material = WorldGeneratorInit.Inst.mat;
             dropedBlock.AddComponent<MeshFilter>().mesh = blockGenerator.GenerateMesh(blockID);
@@ -83,9 +101,9 @@ public class Grenka : MonoBehaviour
             var xOffset = Random.Range(-3f, 3f);
             var yOffset = Random.Range(0.1f, 3f);
             var zOffset = Random.Range(-3f, 3f);
-            var randomOffset = new Vector3(xOffset, yOffset, zOffset);
+            var randomDirection = new Vector3(xOffset, yOffset, zOffset);
 
-            var dir = randomOffset.normalized;
+            var dir = randomDirection.normalized;
             dropedBlock.transform.position = transform.position + dir;
             dropedBlock.transform.forward = dir;
 

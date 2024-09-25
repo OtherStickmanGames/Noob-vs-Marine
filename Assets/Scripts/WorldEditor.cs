@@ -4,7 +4,7 @@ using UnityEngine;
 
 public class WorldEditor : MonoBehaviour
 {
-    public static void Explosion(Vector3 pos, int radius, List<byte> destroyedBlocks)
+    public static void Explosion(Vector3 pos, int radius, List<DestructedBlockData> destroyedBlocks)
     {
         List<Chunck> chuncksForUpdate = new List<Chunck>();
 
@@ -57,7 +57,7 @@ public class WorldEditor : MonoBehaviour
                     var blockID = chunck.blocks[xLocal, yLocal, zLocal];
                     if(blockID > 0)
                     {
-                        destroyedBlocks.Add(blockID);
+                        destroyedBlocks.Add(new DestructedBlockData() { ID = blockID, pos = blockPos });
                     }
                     chunck.blocks[xLocal, yLocal, zLocal] = 0;
 
@@ -233,4 +233,10 @@ public class WorldEditor : MonoBehaviour
         new Vector3(-1.0f, 0.0f, 0.0f),
         new Vector3( 1.0f, 0.0f, 0.0f),
     };
+}
+
+public struct DestructedBlockData
+{
+    public byte ID;
+    public Vector3 pos;
 }

@@ -54,6 +54,10 @@ MonoBehaviour:
   forceDebris: 18
   damage: 50
   radius: 5
+  grenkaThrow: {fileID: 8300000, guid: a94d4f260a6ec3a4ca0893aa9d70ff2c, type: 3}
+  booms:
+  - {fileID: 8300000, guid: 7f8c53845e6c8f84b9a424b65feed5ec, type: 3}
+  - {fileID: 8300000, guid: 02bfe0dca90a1454aaa628b3f4291a51, type: 3}
 --- !u!33 &728599213565821908
 MeshFilter:
   m_ObjectHideFlags: 0

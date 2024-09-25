@@ -97,12 +97,49 @@ sealed class WorldGeneratorInit : MonoBehaviour
                         //yield return null;
                     }
                 }
-
             }
 
             print("Generate Complete");
             worldCreated?.Invoke();
             EventsHolder.onWorldGenerated?.Invoke();
+
+            for (int x = -size; x <= map.width + size; x += size)
+            {
+                for (int y = 0; y < 130; y += size)
+                {
+                    for (int z = -size; z <= map.width + size; z += map.width + size)
+                    {
+                        int xIdx = Mathf.FloorToInt((float)x / size);
+                        int yIdx = Mathf.FloorToInt((float)y / size);
+                        int zIdx = Mathf.FloorToInt((float)z / size);
+
+                        chuncks.Add(new Vector3(xIdx, yIdx, zIdx), CreateChunck(x, y, z));
+
+                        yield return null;
+                    }
+                }
+            }
+
+            for (int x = -size; x <= map.width + size; x += map.width + size)
+            {
+                for (int y = 0; y < 130; y += size)
+                {
+                    for (int z = -size; z <= map.width + size; z += size)
+                    {
+                        int xIdx = Mathf.FloorToInt((float)x / size);
+                        int yIdx = Mathf.FloorToInt((float)y / size);
+                        int zIdx = Mathf.FloorToInt((float)z / size);
+
+                        if(!chuncks.ContainsKey(new Vector3(xIdx, yIdx, zIdx)))
+                        {
+                            chuncks.Add(new Vector3(xIdx, yIdx, zIdx), CreateChunck(x, y, z));
+                            yield return null;
+                        }         
+                    }
+                }
+            }
+
+
         }
 
         //Debug.Log(minValue + " --- " + maxValue);
@@ -409,10 +446,10 @@ sealed class WorldGeneratorInit : MonoBehaviour
 
         if (x < 0 || x >= map.width || z < 0 || z >= map.width)
         {
-            if (y < heightMap - 5)
-            {
+            //if (y < heightMap - 5)
+            //{
                 return (byte)Random.Range(53, 60);
-            }
+            //}
         }
 
         if (value > y)

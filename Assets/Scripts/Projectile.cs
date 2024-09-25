@@ -6,7 +6,7 @@ public class Projectile : MonoBehaviour
 {
     public int damage = 1;
     public int destructionRadius = 3;
-    public float speed = 10;
+    public float speed = 50;
 
     Transform characterTransform;
     Character owner;
@@ -31,11 +31,12 @@ public class Projectile : MonoBehaviour
         characterSpeed = player.characterController.velocity.magnitude;
 
         previousPos = transform.position;
+        transform.position += player.characterController.velocity * 0.05f;
     }
 
     private void Update()
     {
-        transform.position += (speed + characterSpeed) * Time.deltaTime * dir;
+        transform.position += speed * Time.deltaTime * dir;
         lifetime += Time.deltaTime;
 
         if (lifetime > 10)
@@ -74,11 +75,17 @@ public class Projectile : MonoBehaviour
             if (raycastHit.transform.gameObject.layer == 9)
             {
                 StartCoroutine(WorldDestruction(raycastHit));
+                var effect = Pool.GetEffect(raycastHit.point);
+                effect.Play();
+                effect.transform.forward = raycastHit.normal;
             }
 
             if (raycastHit.transform.gameObject.layer == 10)
             {
                 Grenka.debris.Remove(raycastHit.transform.gameObject);
+                var effect = Pool.GetEffect(raycastHit.point);
+                effect.Play();
+                effect.transform.forward = raycastHit.normal;
                 Destroy(raycastHit.transform.gameObject);
             }
 
