@@ -1632,7 +1632,7 @@ MonoBehaviour:
     type: 3}
   map: {fileID: 2800000, guid: 205a2c7351f66a54d8a6f5d4886f874a, type: 3}
   heightMap: 50
-  chunkCount: 32
+  chunkCount: 48
   size: 16
 --- !u!4 &491976620
 Transform:
@@ -5311,7 +5311,7 @@ MonoBehaviour:
   pathfinder: {fileID: 491976622}
   chooseTeamLogic: {fileID: 1162149264}
   respawnDelay: 3
-  teamSize: 15
+  teamSize: 11
   needAnniged: 50
   playerFollowCamera: {fileID: 1112296793}
   ragdollFollowCamera: {fileID: 5853720593181634397}
@@ -11607,12 +11607,12 @@ PrefabInstance:
     - target: {fileID: 2146661889926613235, guid: 8a43e21c9f7a2894ea4397bdca3400cb,
         type: 3}
       propertyPath: m_LocalRotation.w
-      value: 0.7143527
+      value: 0.7143526
       objectReference: {fileID: 0}
     - target: {fileID: 2146661889926613235, guid: 8a43e21c9f7a2894ea4397bdca3400cb,
         type: 3}
       propertyPath: m_LocalRotation.x
-      value: 0.19786425
+      value: 0.19786426
       objectReference: {fileID: 0}
     - target: {fileID: 2146661889926613235, guid: 8a43e21c9f7a2894ea4397bdca3400cb,
         type: 3}
@@ -11622,7 +11622,7 @@ PrefabInstance:
     - target: {fileID: 2146661889926613235, guid: 8a43e21c9f7a2894ea4397bdca3400cb,
         type: 3}
       propertyPath: m_LocalRotation.z
-      value: 0.17917387
+      value: 0.17917392
       objectReference: {fileID: 0}
     - target: {fileID: 2146661889926613235, guid: 8a43e21c9f7a2894ea4397bdca3400cb,
         type: 3}
