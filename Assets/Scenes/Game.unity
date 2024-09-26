@@ -1632,7 +1632,7 @@ MonoBehaviour:
     type: 3}
   map: {fileID: 2800000, guid: 205a2c7351f66a54d8a6f5d4886f874a, type: 3}
   heightMap: 50
-  chunkCount: 48
+  chunkCount: 46
   size: 16
 --- !u!4 &491976620
 Transform:
