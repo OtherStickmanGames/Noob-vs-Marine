@@ -11462,6 +11462,7 @@ MonoBehaviour:
   - {fileID: 8300000, guid: aee6db72f3550024eba6736e17076c27, type: 3}
   - {fileID: 8300000, guid: 679c8cc3742faf34496805551df42512, type: 3}
   - {fileID: 8300000, guid: 2a2e97eb5e00d4e46a129c69939cb56f, type: 3}
+  rockStrike: {fileID: 8300000, guid: 1b1acb1c8a8e61f4ab56961f79539859, type: 3}
 --- !u!114 &3774972203211603253
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -11518,6 +11519,9 @@ MonoBehaviour:
   IsShot: 0
   IsAnig: 0
   onDisappear:
+    m_PersistentCalls:
+      m_Calls: []
+  onGroundCollision:
     m_PersistentCalls:
       m_Calls: []
 --- !u!114 &3937803586984281369

@@ -43,6 +43,7 @@ public class GameManager : MonoBehaviour
 
     public static GameManager Instance;
 
+    [ReadOnlyField] public Player player;
     [ReadOnlyField] public bool mapGenerated;
 
     [HideInInspector] public UnityEvent<Character.Team> onTeamChoosed;
@@ -147,6 +148,8 @@ public class GameManager : MonoBehaviour
         {
             charactersProgressData.Add(playerName, new CharacterProgressData(playerName));
         }
+
+        this.player = player;
 
         SetCursorVisible(false);
     }
@@ -317,6 +320,7 @@ public class GameManager : MonoBehaviour
             GameComplete = true;
             chooseTeamCamera.Priority = 12;
             SetCursorVisible(true);
+            SetVisibleTeamPlatforms(true);
         }
     }
 

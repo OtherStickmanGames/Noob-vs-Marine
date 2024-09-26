@@ -55,6 +55,7 @@ public class Character : MonoBehaviour
     public Action<Character, Character> onAnnig;
     public Action onShot;
     public UnityEvent onDisappear;
+    public UnityEvent onGroundCollision;
 
     private float _rotationVelocity;
 
@@ -500,7 +501,8 @@ public class Character : MonoBehaviour
                 WorldEditor.Explosion(collision.contacts[0].point, radius, destroyedBlocks);
                 SpawnCollisionEffect(collision, radius, destroyedBlocks);
                 countDestructions++;
-                
+                onGroundCollision?.Invoke();
+
                 collisionTimer = 0;
             }
   

@@ -10046,6 +10046,9 @@ MonoBehaviour:
   onDisappear:
     m_PersistentCalls:
       m_Calls: []
+  onGroundCollision:
+    m_PersistentCalls:
+      m_Calls: []
 --- !u!114 &429734055901677677
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -10163,10 +10166,10 @@ MonoBehaviour:
   rayOffset: {x: 0, y: -0.1, z: 0}
   target: {fileID: 0}
   character: {fileID: 0}
-  pathfindAvailable: 0
   state: 0
-  path: []
+  pathfindAvailable: 0
   lifetime: 0
+  path: []
   zakonchil: 0
 --- !u!114 &2243891222554646271
 MonoBehaviour:
@@ -10199,6 +10202,7 @@ MonoBehaviour:
   loopShoot: {fileID: 8300000, guid: 30e9ef1603d5b1a4ba4b486c341e35e5, type: 3}
   endShoot: {fileID: 8300000, guid: b97822f838a98464e89dd94f7875c320, type: 3}
   singleShoots: []
+  rockStrike: {fileID: 8300000, guid: 1b1acb1c8a8e61f4ab56961f79539859, type: 3}
 --- !u!143 &4716981096769644708
 CharacterController:
   m_ObjectHideFlags: 0

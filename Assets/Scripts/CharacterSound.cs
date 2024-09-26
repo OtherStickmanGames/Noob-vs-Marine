@@ -9,6 +9,7 @@ public class CharacterSound : MonoBehaviour
     [SerializeField] AudioClip loopShoot;
     [SerializeField] AudioClip endShoot;
     [SerializeField] AudioClip[] singleShoots;
+    [SerializeField] AudioClip rockStrike;
 
     Character character;
     new Camera camera;
@@ -17,13 +18,20 @@ public class CharacterSound : MonoBehaviour
     private void Start()
     {
         character = GetComponent<Character>();
+        character.onGroundCollision.AddListener(Ground_Collisioned);
 
         camera = Camera.main;
 
-        if (!shootIsLoop && character)
+        if (!shootIsLoop)
         {
             character.onShot += Character_Shooted;
         }
+    }
+
+    private void Ground_Collisioned()
+    {
+        var sound = Pool.GetSound(rockStrike, character.bodyparts[0].transform.position);
+        sound.Play();
     }
 
     private void Character_Shooted()

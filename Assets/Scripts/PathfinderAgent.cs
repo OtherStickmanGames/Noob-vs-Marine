@@ -11,15 +11,14 @@ public class PathfinderAgent : MonoBehaviour
     public GameObject hip;
     public float rayLength = 10;
     public Vector3 rayOffset;
+
     [ReadOnlyField] public Character target;
     [ReadOnlyField] public Character character;
-    [ReadOnlyField] public bool pathfindAvailable;
     [ReadOnlyField] public State state;
+    [ReadOnlyField] public bool pathfindAvailable;
+    [ReadOnlyField] public float lifetime;
 
     public List<PathPoint> path = new List<PathPoint>();
-
-    List<PathPoint.PathData> pathDatas = new List<PathPoint.PathData>();
-
 
     Pathfinder pathfinder;
     PathPoint point = null;
@@ -34,8 +33,7 @@ public class PathfinderAgent : MonoBehaviour
     float timerShotThroughAllyThresold;
     float checkDistToTargetTimer;
     float checkTargetTimer;
-    public float lifetime;
-
+    bool playerHunter;
     bool pathfindingStarted;
 
 
@@ -45,11 +43,19 @@ public class PathfinderAgent : MonoBehaviour
         moveComponent = GetComponent<MoveComponent>();
         character = GetComponent<Character>();
 
-        //character.onAnnig += Anniged;
         pathfinder.onAvailable += Pathfinder_Availabled;
         timerShotThroughAllyThresold = Random.Range(0.8f, 1.3f);
 
         EventsHolder.aiSpawned?.Invoke(this);
+
+        // Делаем в качестве цели только игрока с вероятностью в 30%
+        if (GameManager.Instance.ChoosedTeam != character.team)
+        {
+            if (Random.Range(0, 100) < 30)
+            {
+                playerHunter = true;
+            }
+        }
 
         StartCoroutine(InitPointsAsync());
     }
@@ -286,6 +292,15 @@ public class PathfinderAgent : MonoBehaviour
 
     void SetRandomTarget()
     {
+        if (playerHunter)
+        {
+            target = GameManager.Instance.player.Character;
+            if (target != null)
+            {
+                return;
+            }
+        }
+
         var targets = GetTargets();
         if (targets.Count > 0)
         {
