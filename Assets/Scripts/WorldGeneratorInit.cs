@@ -10,6 +10,7 @@ sealed class WorldGeneratorInit : MonoBehaviour
     public Texture2D map;
 
     public int heightMap = 50;
+    public int heightWalls = 50;
     public int chunkCount = 8;// по длинне/ширине карты высот
     public const int worldSize = 5;
     [ReadOnlyField] public int size = 32;
@@ -102,11 +103,12 @@ sealed class WorldGeneratorInit : MonoBehaviour
             print("Generate Complete");
             worldCreated?.Invoke();
             EventsHolder.onWorldGenerated?.Invoke();
-            var height = 100;
+
+            var startY = Mathf.FloorToInt((float)heightMap / size) * size;
             var mapWidth = Mathf.FloorToInt((float)map.width / size) * size;
             for (int x = -size; x <= mapWidth + size; x += size)
             {
-                for (int y = 0; y < height; y += size)
+                for (int y = startY; y < heightWalls; y += size)
                 {
                     for (int z = -size; z <= mapWidth + size; z += mapWidth + size)
                     {
@@ -126,7 +128,7 @@ sealed class WorldGeneratorInit : MonoBehaviour
 
             for (int x = -size; x <= mapWidth + size; x += mapWidth + size)
             {
-                for (int y = 0; y < height; y += size)
+                for (int y = startY; y < heightWalls; y += size)
                 {
                     for (int z = -size; z <= mapWidth + size; z += size)
                     {
