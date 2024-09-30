@@ -198,7 +198,7 @@ public class Character : MonoBehaviour
             if (shotTween != null)
             {
                 LeanTween.cancel(shotTween.uniqueId);
-                //print("ухуяшил твиньку");
+                //print("пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ");
             }
             shotTween = LeanTween.value(gameObject, v => item.weight = v, 0, weightIK, 0.18f).setOnComplete(() => shotTween = null);
             item.weight = weightIK;
@@ -352,8 +352,10 @@ public class Character : MonoBehaviour
 
     public void EnableDisableRagdoll(bool value)
     {
-       
-        animator.enabled = !value;
+
+        if (animator)
+            animator.enabled = !value;
+
         foreach (var item in bodyparts)
         {
             item.isKinematic = !value;
@@ -364,8 +366,8 @@ public class Character : MonoBehaviour
         onStunChange?.Invoke(IsStun);
 
         // HOT FIX
-        // Даже после включения регдолла, у мув компонента может остаться
-        // вектор двжиения и таким образом регдолл будет куда-то перемещаться
+        // пїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ, пїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
+        // пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅ-пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
         var moveComponent = GetComponent<MoveComponent>();
         if (moveComponent)
         {
@@ -400,7 +402,7 @@ public class Character : MonoBehaviour
         float vel = 0;
         foreach (var body in bodyparts)
         {
-            vel += body.velocity.sqrMagnitude;
+            vel += body.linearVelocity.sqrMagnitude;
         }
         return vel;
     }
@@ -431,7 +433,7 @@ public class Character : MonoBehaviour
 
     public void AnimEvent_ExitThrowGrenka()
     {
-        //print("Ебало копало, включай и выключай риг для гренка");
+        //print("пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ, пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ");
         LeanTween.value(gameObject, w => grenkaRig.weight = w, 1, 0, 0.3f);
     }
 
@@ -454,7 +456,7 @@ public class Character : MonoBehaviour
 
             onDisappear?.Invoke();
 
-            //print("Начинаем отсчет исчезновения");
+            //print("пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ");
             yield return new WaitForSeconds(3f);
 
             foreach (var body in bodyparts)

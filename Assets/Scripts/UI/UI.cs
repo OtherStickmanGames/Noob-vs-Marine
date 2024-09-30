@@ -67,6 +67,7 @@ public class UI : MonoBehaviour
 
     private void PlayAgain_Clicked()
     {
+        YG.YandexGame.FullscreenShow();
         UnityEngine.SceneManagement.SceneManager.LoadScene(0);
     }
 

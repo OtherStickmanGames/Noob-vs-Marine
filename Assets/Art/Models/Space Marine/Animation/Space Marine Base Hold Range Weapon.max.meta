@@ -1,11 +1,11 @@
 fileFormatVersion: 2
 guid: 3ae54026d20d40143ba5bae4182078d2
 ModelImporter:
-  serializedVersion: 20300
+  serializedVersion: 22200
   internalIDToNameTable: []
   externalObjects: {}
   materials:
-    materialImportMode: 2
+    materialImportMode: 0
     materialName: 0
     materialSearch: 1
     materialLocation: 1
@@ -14,16 +14,15 @@ ModelImporter:
     bakeSimulation: 0
     resampleCurves: 1
     optimizeGameObjects: 0
+    removeConstantScaleCurves: 0
     motionNodeName: 
-    rigImportErrors: 
-    rigImportWarnings: 
     animationImportErrors: 
     animationImportWarnings: 
     animationRetargetingWarnings: 
     animationDoRetargetingWarnings: 0
     importAnimatedCustomProperties: 1
     importConstraints: 0
-    animationCompression: 0
+    animationCompression: 3
     animationRotationError: 0.5
     animationPositionError: 0.5
     animationScaleError: 0.5
@@ -63,15 +62,17 @@ ModelImporter:
     isReadable: 0
   meshes:
     lODScreenPercentages: []
-    globalScale: 1
+    globalScale: 100
     meshCompression: 0
     addColliders: 0
     useSRGBMaterialColor: 1
     sortHierarchyByName: 1
+    importPhysicalCameras: 1
     importVisibility: 1
     importBlendShapes: 1
     importCameras: 1
     importLights: 1
+    nodeNameCollisionStrategy: 0
     fileIdsGeneration: 2
     swapUVChannels: 0
     generateSecondaryUV: 0
@@ -83,6 +84,7 @@ ModelImporter:
     skinWeightsMode: 0
     maxBonesPerVertex: 4
     minBoneWeight: 0.001
+    optimizeBones: 1
     meshOptimizationFlags: -1
     indexFormat: 0
     secondaryUVAngleDistortion: 8
@@ -93,6 +95,7 @@ ModelImporter:
     secondaryUVMinObjectScale: 1
     secondaryUVPackMargin: 4
     useFileScale: 1
+    strictVertexDataChecks: 0
   tangentSpace:
     normalSmoothAngle: 60
     normalImportMode: 0
@@ -302,76 +305,76 @@ ModelImporter:
     - name: Space Marine Base(Clone)
       parentName: 
       position: {x: 0, y: 0, z: 0}
-      rotation: {x: 0, y: 0.0000005158646, z: 0, w: 1}
+      rotation: {x: 0, y: 0.00000051945534, z: 0, w: 1}
       scale: {x: 1, y: 1, z: 1}
     - name: 06
       parentName: Space Marine Base(Clone)
-      position: {x: 9.70588e-24, y: 1.4668491, z: 0.00000006411801}
+      position: {x: 6.2618443e-25, y: 0.094635226, z: 0.0000000041366373}
       rotation: {x: 0.7071068, y: 0.000000015454312, z: -0.7071068, w: 0.000000015454312}
       scale: {x: 0.2980614, y: 0.2840405, z: 0.2980614}
     - name: Object1911
       parentName: Space Marine Base(Clone)
-      position: {x: 1.5907608e-17, y: 1.4668491, z: 0.44403777}
+      position: {x: 1.0262952e-18, y: 0.094635226, z: 0.028647538}
       rotation: {x: -0.7037131, y: 0.05468161, z: 0.7049894, w: 0.069193594}
       scale: {x: 0.29212722, y: 0.29212725, z: 0.29212725}
     - name: obj3D_Object49
       parentName: Space Marine Base(Clone)
-      position: {x: -1.0205241e-17, y: 1.4668491, z: 0.44403777}
+      position: {x: -6.584012e-19, y: 0.094635226, z: 0.028647538}
       rotation: {x: -0.5853438, y: 0.079218976, z: 0.80484635, w: 0.057613898}
       scale: {x: 0.31111506, y: 0.31111506, z: 0.31111506}
     - name: Object1912
       parentName: Space Marine Base(Clone)
-      position: {x: 3.6175665e-23, y: 1.4668491, z: 0.00000006411801}
+      position: {x: 2.3339089e-24, y: 0.094635226, z: 0.0000000041366373}
       rotation: {x: 0.7071068, y: 0.000000057601156, z: -0.7071067, w: 0.000000057601163}
       scale: {x: 0.29999998, y: 0.29999998, z: 0.35}
     - name: Object1913
       parentName: Space Marine Base(Clone)
-      position: {x: -6.1180053e-22, y: 1.4668491, z: 0.00000006411801}
+      position: {x: -3.947092e-23, y: 0.094635226, z: 0.0000000041366373}
       rotation: {x: 0.017566573, y: 0.0003534606, z: -0.00000621005, w: 0.9998457}
       scale: {x: 0.29877552, y: 0.29877546, z: 0.33119676}
     - name: Object1914
       parentName: Space Marine Base(Clone)
-      position: {x: 5.3823662e-18, y: 1.4668491, z: 0.00000006411801}
+      position: {x: 3.472487e-19, y: 0.094635226, z: 0.0000000041366373}
       rotation: {x: 0.02213285, y: 0.0006209193, z: 0.012077522, w: 0.9996819}
       scale: {x: 0.33616838, y: 0.2987755, z: 0.33119676}
     - name: Object1915
       parentName: Space Marine Base(Clone)
-      position: {x: 3.2544154e-17, y: 1.4668491, z: 0.00000006411801}
+      position: {x: 2.0996185e-18, y: 0.094635226, z: 0.0000000041366373}
       rotation: {x: 0.000025992547, y: 0.0003525179, z: 0.07348158, w: 0.9972965}
       scale: {x: 0.2987755, y: 0.29877552, z: 0.2987755}
     - name: Pojas05
       parentName: Space Marine Base(Clone)
-      position: {x: -3.5290126e-24, y: 1.4668491, z: 0.00000006411801}
+      position: {x: -2.2767776e-25, y: 0.094635226, z: 0.0000000041366373}
       rotation: {x: 0.7071068, y: 0.000000015454308, z: -0.70710677, w: 0.00000001545431}
       scale: {x: 0.35, y: 0.35, z: 0.35}
     - name: obj3D_Object50
       parentName: Space Marine Base(Clone)
-      position: {x: -1.0205241e-17, y: 1.4668491, z: 0.44403777}
+      position: {x: -6.584012e-19, y: 0.094635226, z: 0.028647538}
       rotation: {x: -0.5853438, y: 0.079218976, z: 0.80484635, w: 0.057613898}
       scale: {x: 0.31111506, y: 0.31111506, z: 0.31111506}
     - name: Shlem05
       parentName: Space Marine Base(Clone)
-      position: {x: -3.5229633e-24, y: 1.4668491, z: 0.00000006411801}
+      position: {x: -2.2728747e-25, y: 0.094635226, z: 0.0000000041366373}
       rotation: {x: -0.68610334, y: -0.000000015900106, z: 0.7275041, w: -0.000000014995265}
       scale: {x: 0.25868908, y: 0.25868908, z: 0.25868908}
     - name: Object1926
       parentName: Space Marine Base(Clone)
-      position: {x: -5.3677326e-18, y: 1.4668491, z: 0.00000006411801}
+      position: {x: -3.4630462e-19, y: 0.094635226, z: 0.0000000041366373}
       rotation: {x: 0.000038875085, y: -0.0035004586, z: -0.0120881805, w: 0.99992085}
       scale: {x: 0.31440958, y: 0.29877543, z: 0.30690593}
     - name: Object1927
       parentName: Space Marine Base(Clone)
-      position: {x: 1.6453914e-17, y: 1.4668491, z: 0.00000006411801}
+      position: {x: 1.0615404e-18, y: 0.094635226, z: 0.0000000041366373}
       rotation: {x: 0.00010630699, y: -0.0035838294, z: 0.036907535, w: 0.9993123}
       scale: {x: 0.29877552, y: 0.29877543, z: 0.29877543}
     - name: Bip01
       parentName: Space Marine Base(Clone)
-      position: {x: -0, y: 23.985386, z: 0}
+      position: {x: -0, y: 1.5474409, z: 0}
       rotation: {x: -0.50000036, y: 0.49999967, z: 0.49999967, w: 0.50000036}
       scale: {x: 0.9999999, y: 0.9999999, z: 0.99999994}
     - name: Bip01 Footsteps
       parentName: Bip01
-      position: {x: -0, y: 0, z: -23.3482}
+      position: {x: -0, y: 0, z: -1.5063324}
       rotation: {x: 0, y: -0, z: -0.7071063, w: 0.70710725}
       scale: {x: 1, y: 1, z: 1}
     - name: Bip01 Pelvis
@@ -381,187 +384,187 @@ ModelImporter:
       scale: {x: 1, y: 0.99999994, z: 0.99999994}
     - name: Bip01 L Thigh
       parentName: Bip01 Pelvis
-      position: {x: 0.0000038146973, y: 0.000005275609, z: 3.0481505}
+      position: {x: 0.000000246109, y: 0.00000034036114, z: 0.19665445}
       rotation: {x: 0, y: 1, z: 0, w: -0.00000004371139}
-      scale: {x: 1.0000004, y: 1.0000004, z: 1.0000007}
+      scale: {x: 1, y: 1.0000002, z: 1.0000006}
     - name: Bip01 L Calf
       parentName: Bip01 L Thigh
-      position: {x: -10.198692, y: 0, z: 0}
+      position: {x: -0.6579787, y: 0, z: 0}
       rotation: {x: 0, y: 0, z: 0, w: 1}
-      scale: {x: 1.0000011, y: 1.0000008, z: 1.0000007}
+      scale: {x: 1.0000011, y: 1.0000008, z: 1.0000008}
     - name: Bip01 L Foot
       parentName: Bip01 L Calf
-      position: {x: -10.198689, y: 0.000000089406974, z: 0}
+      position: {x: -0.65797853, y: 0.0000000057681797, z: 0}
       rotation: {x: 0, y: 0, z: 0, w: 1}
       scale: {x: 0.9999999, y: 0.9999999, z: 1}
     - name: Bip01 L Toe0
       parentName: Bip01 L Foot
-      position: {x: -3.1320648, y: 7.215296, z: 0}
+      position: {x: -0.20206827, y: 0.46550196, z: 0}
       rotation: {x: 0, y: 0, z: 0.7071068, w: -0.7071068}
       scale: {x: 0.99999994, y: 1, z: 0.99999994}
     - name: Bip01 L Toe01
       parentName: Bip01 L Toe0
-      position: {x: -0.30596069, y: -0.000000059604645, z: 0}
+      position: {x: -0.019739356, y: -0.0000000038454533, z: 0}
       rotation: {x: 0, y: 0, z: 0, w: 1}
       scale: {x: 0.99999994, y: 1, z: 0.99999994}
     - name: Bip01 L Toe02
       parentName: Bip01 L Toe01
-      position: {x: -0.30596069, y: 0, z: 0}
+      position: {x: -0.019739356, y: 0, z: 0}
       rotation: {x: 0, y: 0, z: 0, w: 1}
       scale: {x: 0.99999994, y: 1, z: 0.99999994}
     - name: Bip01 L Toe0Nub
       parentName: Bip01 L Toe02
-      position: {x: -0.30596069, y: 0, z: -0.00000047683716}
+      position: {x: -0.019739356, y: 0, z: -0.000000030763626}
       rotation: {x: 0, y: 0, z: 0, w: 1}
       scale: {x: -0.99999994, y: -1, z: -0.99999994}
     - name: Bip01 R Thigh
       parentName: Bip01 Pelvis
-      position: {x: -0.0000038146973, y: -0.0000031787406, z: -3.0481505}
+      position: {x: -0.000000246109, y: -0.0000002050796, z: -0.19665445}
       rotation: {x: 0, y: 1, z: 0, w: -0.00000004371139}
-      scale: {x: 1.000001, y: 1.0000008, z: 1.000001}
+      scale: {x: 1.0000007, y: 1.000001, z: 1.0000006}
     - name: Bip01 R Calf
       parentName: Bip01 R Thigh
-      position: {x: -10.198689, y: 0, z: 0}
+      position: {x: -0.65797853, y: 0, z: 0}
       rotation: {x: 0, y: 0, z: 0, w: 1}
-      scale: {x: 1.0000007, y: 1.0000008, z: 1.0000013}
+      scale: {x: 1.0000004, y: 1.0000006, z: 1.0000011}
     - name: Bip01 R Foot
       parentName: Bip01 R Calf
-      position: {x: -10.19869, y: 0.00000011920929, z: 0.00000047683716}
+      position: {x: -0.65797865, y: 0.000000007690907, z: 0.000000030763626}
       rotation: {x: 0, y: 0, z: 0, w: 1}
-      scale: {x: 1.0000002, y: 1.0000002, z: 1.0000002}
+      scale: {x: 1.0000004, y: 1.0000001, z: 1.0000001}
     - name: Bip01 R Toe0
       parentName: Bip01 R Foot
-      position: {x: -3.1320648, y: 7.215296, z: 0}
+      position: {x: -0.20206827, y: 0.46550196, z: 0}
       rotation: {x: 0, y: 0, z: 0.7071068, w: -0.7071068}
       scale: {x: 0.99999994, y: 1, z: 0.99999994}
     - name: Bip01 R Toe01
       parentName: Bip01 R Toe0
-      position: {x: -0.30596069, y: -0.000000059604645, z: 0}
+      position: {x: -0.019739356, y: -0.0000000038454533, z: 0}
       rotation: {x: 0, y: 0, z: 0, w: 1}
       scale: {x: 0.99999994, y: 1, z: 0.99999994}
     - name: Bip01 R Toe02
       parentName: Bip01 R Toe01
-      position: {x: -0.30596069, y: 0, z: 0}
+      position: {x: -0.019739356, y: 0, z: 0}
       rotation: {x: 0, y: 0, z: 0, w: 1}
       scale: {x: 0.99999994, y: 1, z: 0.99999994}
     - name: Bip01 R Toe0Nub
       parentName: Bip01 R Toe02
-      position: {x: -0.3059602, y: 0.000000059604645, z: -0.00000047683716}
+      position: {x: -0.019739326, y: 0.0000000038454533, z: -0.000000030763626}
       rotation: {x: 0, y: 0, z: 0, w: 1}
       scale: {x: 0.99999994, y: 1, z: 0.99999994}
     - name: Bip01 Spine
       parentName: Bip01 Pelvis
-      position: {x: -3.4259074, y: -0.0024902956, z: 0.0000047545}
+      position: {x: -0.22102582, y: -0.0001606639, z: 0.00000030674133}
       rotation: {x: 0, y: 0, z: 0, w: 1}
       scale: {x: 1, y: 1, z: 0.99999994}
     - name: Bip01 Spine1
       parentName: Bip01 Spine
-      position: {x: -3.1289372, y: -0.0024914911, z: -0.0000000069104042}
+      position: {x: -0.20186648, y: -0.00016074102, z: -4.4583168e-10}
       rotation: {x: 0, y: 0, z: 0, w: 1}
       scale: {x: 1.0000002, y: 1.0000001, z: 1.0000001}
     - name: Bip01 Spine2
       parentName: Bip01 Spine1
-      position: {x: -3.128939, y: -0.0024914984, z: -0.00000000691042}
+      position: {x: -0.2018666, y: -0.0001607415, z: -4.4583257e-10}
       rotation: {x: 0, y: 0, z: 0, w: 1}
       scale: {x: 1, y: 1.0000001, z: 1.0000002}
     - name: Bip01 L Clavicle
       parentName: Bip01 Spine2
-      position: {x: -3.1289408, y: -0.000005884097, z: 2.1215708}
+      position: {x: -0.20186673, y: -0.00000037961834, z: 0.13687524}
       rotation: {x: 0.7071068, y: -0.000000030908623, z: -0.7071068, w: 0.000000030908623}
       scale: {x: 0.9999998, y: 1.0000002, z: 1.0000001}
     - name: Bip01 L UpperArm
       parentName: Bip01 L Clavicle
-      position: {x: -5.675314, y: -4.5474735e-13, z: 0}
+      position: {x: -0.3661485, y: -2.933848e-14, z: 0}
       rotation: {x: 0, y: 0, z: 0, w: 1}
-      scale: {x: 1.0000004, y: 1.0000007, z: 1.0000007}
+      scale: {x: 1.000001, y: 1.0000007, z: 1.000001}
     - name: Bip01 L Forearm
       parentName: Bip01 L UpperArm
-      position: {x: -8.1437, y: -0.0000009536743, z: 0}
+      position: {x: -0.5253989, y: -0.00000006152725, z: 0}
       rotation: {x: 0, y: 0, z: 0, w: 1}
-      scale: {x: 1.0000002, y: 1.0000004, z: 1.0000001}
+      scale: {x: 1.0000002, y: 1.0000005, z: 1.0000002}
     - name: Bip01 L Hand
       parentName: Bip01 L Forearm
-      position: {x: -7.293356, y: 0, z: -0.0000009536743}
+      position: {x: -0.47053814, y: 0, z: -0.00000006152725}
       rotation: {x: 0.7071068, y: 0, z: 0, w: -0.7071068}
-      scale: {x: 1.0000004, y: 1.0000002, z: 1.0000007}
+      scale: {x: 1.0000004, y: 1.0000005, z: 1.000001}
     - name: Bip01 L Finger0
       parentName: Bip01 L Hand
-      position: {x: -3.8817494, y: -0.0000009536743, z: 0}
+      position: {x: -0.25043494, y: -0.00000006152725, z: 0}
       rotation: {x: 0, y: 0.3826835, z: 0, w: -0.9238795}
       scale: {x: 1, y: 0.99999994, z: 1}
     - name: Bip01 L Finger0Nub
       parentName: Bip01 L Finger0
-      position: {x: -0.6374159, y: -0.0000009536743, z: 0}
+      position: {x: -0.04112352, y: -0.00000006152725, z: 0}
       rotation: {x: 0, y: 0, z: 0, w: 1}
       scale: {x: 1, y: 1, z: 1.0000001}
     - name: Bip01 Neck
       parentName: Bip01 Spine2
-      position: {x: -3.1289449, y: -0.0012181441, z: -0.0000000033786451}
+      position: {x: -0.20186697, y: -0.000078589765, z: -2.1797665e-10}
       rotation: {x: 0, y: 0, z: 0, w: 1}
       scale: {x: 0.9999999, y: 0.99999994, z: 0.9999999}
     - name: Bip01 Head
       parentName: Bip01 Neck
-      position: {x: -1.5298008, y: 0.0000000018626451, z: 1.4210855e-14}
+      position: {x: -0.0986966, y: 1.2017042e-10, z: 9.168275e-16}
       rotation: {x: 0, y: 0, z: 0, w: 1}
       scale: {x: 1.0000002, y: 1.0000001, z: 1.0000001}
     - name: Bip01 HeadNub
       parentName: Bip01 Head
-      position: {x: -4.793385, y: -3.637979e-12, z: -2.1684043e-19}
+      position: {x: -0.30924997, y: -2.3470784e-13, z: -1.3989678e-20}
       rotation: {x: 0, y: 0, z: 0, w: 1}
       scale: {x: 1, y: 0.99999994, z: 0.99999994}
     - name: Bip01 R Clavicle
       parentName: Bip01 Spine2
-      position: {x: -3.1289408, y: 0.000005885959, z: -2.1215708}
+      position: {x: -0.20186673, y: 0.0000003797385, z: -0.13687524}
       rotation: {x: 0.7071068, y: -0.000000030908623, z: 0.7071068, w: -0.000000030908623}
       scale: {x: 1.0000001, y: 1, z: 1}
     - name: Bip01 R UpperArm
       parentName: Bip01 R Clavicle
-      position: {x: -5.675314, y: -6.821211e-13, z: 0}
+      position: {x: -0.3661485, y: -4.400772e-14, z: 0}
       rotation: {x: 0, y: 0, z: 0, w: 1}
-      scale: {x: 1.0000013, y: 1.0000005, z: 1.000001}
+      scale: {x: 1.0000012, y: 1.0000005, z: 1.0000011}
     - name: Bip01 R Forearm
       parentName: Bip01 R UpperArm
-      position: {x: -8.143699, y: 0, z: 0}
+      position: {x: -0.5253988, y: 0, z: 0}
       rotation: {x: 0, y: 0, z: 0, w: 1}
-      scale: {x: 1.0000001, y: 1.0000002, z: 1.0000005}
+      scale: {x: 1.0000002, y: 1.0000002, z: 1.0000004}
     - name: Bip01 R Hand
       parentName: Bip01 R Forearm
-      position: {x: -7.293358, y: 0, z: -0.0000009536743}
+      position: {x: -0.47053826, y: 0, z: -0.00000006152725}
       rotation: {x: 0.7071068, y: 0, z: 0, w: 0.7071068}
-      scale: {x: 1.0000027, y: 1.0000025, z: 0.99999994}
+      scale: {x: 1.000002, y: 1.0000015, z: 1}
     - name: Bip01 R Finger0
       parentName: Bip01 R Hand
-      position: {x: -3.8817515, y: 0.0000009536743, z: 0}
+      position: {x: -0.25043505, y: 0.00000006152725, z: 0}
       rotation: {x: 0, y: 0.38268346, z: 0, w: 0.9238795}
       scale: {x: 1.0000001, y: 1.0000001, z: 1.0000001}
     - name: Bip01 R Finger0Nub
       parentName: Bip01 R Finger0
-      position: {x: -0.6374179, y: 0.0000009536743, z: 0}
+      position: {x: -0.041123644, y: 0.00000006152725, z: 0}
       rotation: {x: 0, y: 0, z: 0, w: 1}
       scale: {x: -1, y: -1, z: -1.0000001}
     - name: Hammer
       parentName: Space Marine Base(Clone)
-      position: {x: 8.819926, y: 12.140343, z: 10.31288}
+      position: {x: 0.5690263, y: 0.7832463, z: 0.66534567}
       rotation: {x: -0.7071068, y: 0, z: -0, w: 0.7071068}
       scale: {x: 1, y: 1, z: 1}
     - name: Line02
       parentName: Hammer
-      position: {x: 0.9260502, y: 15.38084, z: 8.159078}
+      position: {x: 0.05974505, y: 0.99231017, z: 0.526391}
       rotation: {x: 0.03612306, y: -0.7151347, z: -0.037059754, w: 0.6970682}
       scale: {x: -0.118562646, y: -0.11856266, z: -0.29615507}
     - name: Sphere02
       parentName: Hammer
-      position: {x: 0.9260502, y: 15.38084, z: 8.159078}
+      position: {x: 0.05974505, y: 0.99231017, z: 0.526391}
       rotation: {x: 0.04343857, y: 0.6973627, z: 0.029902367, w: 0.7147756}
       scale: {x: -0.118562646, y: -0.16731845, z: -0.11857251}
     - name: Cylinder01
       parentName: Hammer
-      position: {x: 0.9260502, y: 15.38084, z: 8.159078}
+      position: {x: 0.05974505, y: 0.99231017, z: 0.526391}
       rotation: {x: -0.51844436, y: 0.5318819, z: -0.4794714, w: -0.4673588}
       scale: {x: 0.14638859, y: 0.1463886, z: 0.1683128}
     - name: Box01
       parentName: Hammer
-      position: {x: 0.9260502, y: 15.38084, z: 8.159078}
+      position: {x: 0.05974505, y: 0.99231017, z: 0.526391}
       rotation: {x: -0.5184444, y: 0.531882, z: -0.47947142, w: -0.4673588}
       scale: {x: 0.061534453, y: 0.11856266, z: 0.13181481}
     - name: Skull
@@ -631,7 +634,7 @@ ModelImporter:
     armStretch: 0.05
     legStretch: 0.05
     feetSpacing: 0
-    globalScale: 1
+    globalScale: 2.54
     rootMotionBoneName: 
     hasTranslationDoF: 1
     hasExtraRoot: 1
@@ -643,6 +646,7 @@ ModelImporter:
   humanoidOversampling: 1
   avatarSetup: 2
   addHumanoidExtraRootOnlyWhenUsingAvatar: 1
+  importBlendShapeDeformPercent: 0
   remapMaterialsIfMaterialImportModeIsNone: 0
   additionalBone: 0
   userData: 
