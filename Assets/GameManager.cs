@@ -41,7 +41,7 @@ public class GameManager : MonoBehaviour
     public Dictionary<string, CharacterProgressData> charactersProgressData = new Dictionary<string, CharacterProgressData>();
     public string playerName = "Ты";
 
-    public static GameManager Instance;
+    public static GameManager Single;
 
     [ReadOnlyField] public Player player;
     [ReadOnlyField] public bool mapGenerated;
@@ -57,7 +57,7 @@ public class GameManager : MonoBehaviour
     {
         LeanTween.init(800);
 
-        Instance = this;
+        Single = this;
 
         MainCamera = Camera.main;
 
@@ -122,18 +122,22 @@ public class GameManager : MonoBehaviour
     internal void SpawnPlayer()
     {
         Player playerPrefab = default;
+        Vector3 spawnPos = spawnPointOne.position;
         switch (ChoosedTeam)
         {
             case Character.Team.One:
                 playerPrefab = marinePlayer;
+                spawnPos = spawnPointOne.position;
                 break;
 
             case Character.Team.Two:
                 playerPrefab = noobPlayer;
+                spawnPos = spawnPointTwo.position;
                 break;
         }
 
-        var player = Instantiate(playerPrefab, playerPrefab.transform.position, Quaternion.identity);
+
+        var player = Instantiate(playerPrefab, spawnPos, Quaternion.identity);
         player.gameObject.SetActive(true);
         player.Character.onAnnig += Player_Anniged;
         player.Character.onDisappear.AddListener(Player_Disappeared);
@@ -322,6 +326,12 @@ public class GameManager : MonoBehaviour
             SetCursorVisible(true);
             SetVisibleTeamPlatforms(true);
         }
+    }
+
+    public void SetSpawnPoints(Transform one, Transform two)
+    {
+        spawnPointOne = one;
+        spawnPointTwo = two;
     }
 
     private void Update()

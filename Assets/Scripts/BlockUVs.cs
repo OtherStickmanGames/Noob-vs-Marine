@@ -111,7 +111,15 @@ public struct BlockUVS
                 return new BlockUVS(15, 3);
             case 59:
                 return new BlockUVS(15, 2);
-            case 70:
+            case 60: // DESEERT_1 
+                return new BlockUVS(9, 1);
+            case 61: // DESEERT_2 
+                return new BlockUVS(9, 2);
+            case 62: // DESEERT_3 
+                return new BlockUVS(10, 2);
+            case 63: // DESEERT_DarK_1 
+                return new BlockUVS(10, 1);
+            case 70:// BADROCK
                 return new BlockUVS(5, 13);
         }
 

@@ -29,8 +29,8 @@ public class Player : MonoBehaviour
 
     private void Start()
     {
-        playerFollowCamera = GameManager.Instance.PlayerFollowCamera;
-        ragdollFollowCamera = GameManager.Instance.RagdollFollowCamera;
+        playerFollowCamera = GameManager.Single.PlayerFollowCamera;
+        ragdollFollowCamera = GameManager.Single.RagdollFollowCamera;
 
     }
 

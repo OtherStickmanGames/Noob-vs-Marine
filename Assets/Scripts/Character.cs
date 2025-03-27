@@ -518,7 +518,7 @@ public class Character : MonoBehaviour
         IEnumerator EBALA()
         {
             var point = collision.contacts[0].point;
-            var distToCamera = Vector3.Distance(point, GameManager.Instance.MainCamera.transform.position);
+            var distToCamera = Vector3.Distance(point, GameManager.Single.MainCamera.transform.position);
 
             var length = destroyedBlocks.Count;
 

@@ -19,7 +19,7 @@ public class CompleteGameItemView : MonoBehaviour
         this.anniged.SetText($"Пораж.{anniged}");
         this.enemyAnniged.SetText($"Унич.{enemyAnniged}");
 
-        if (name == GameManager.Instance.playerName)
+        if (name == GameManager.Single.playerName)
         {
             background.color = playerItemColor;
         }

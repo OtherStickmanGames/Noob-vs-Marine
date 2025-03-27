@@ -37,10 +37,12 @@ public class UI : MonoBehaviour
         btnChooseConfirm.onClick.AddListener(ChooseConfirm_Clicked);
         btnPlayAgain.onClick.AddListener(PlayAgain_Clicked);
 
-        GameManager.Instance.onTeamChoosed.AddListener(Team_Choosed);
-        GameManager.Instance.onPlayerAnniged.AddListener(Player_Anniged);
-        GameManager.Instance.onPlayerTeamWin.AddListener(PlayerTeam_Winned);
-        GameManager.Instance.onEnemyTeamWin.AddListener(EnemyTeam_Winned);
+        GameManager.Single.onTeamChoosed.AddListener(Team_Choosed);
+        GameManager.Single.onPlayerAnniged.AddListener(Player_Anniged);
+        GameManager.Single.onPlayerTeamWin.AddListener(PlayerTeam_Winned);
+        GameManager.Single.onEnemyTeamWin.AddListener(EnemyTeam_Winned);
+
+        
 
         btnChooseConfirm.interactable = false;
     }
@@ -54,7 +56,7 @@ public class UI : MonoBehaviour
 
         aim.gameObject.SetActive(false);
 
-        var targetAnniged = GameManager.Instance.needAnniged;
+        var targetAnniged = GameManager.Single.needAnniged;
         playerTeamCounter.SetText($"{targetAnniged}");
         enemyTeamCounter.SetText($"{targetAnniged}");
 
@@ -68,6 +70,13 @@ public class UI : MonoBehaviour
     private void PlayAgain_Clicked()
     {
         YG.YandexGame.FullscreenShow();
+
+        WorldGeneratorInit.MapIdx++;
+        if (WorldGeneratorInit.MapIdx >= WorldGeneratorInit.Inst.maps.Length)
+        {
+            WorldGeneratorInit.MapIdx = 0;
+        }
+
         UnityEngine.SceneManagement.SceneManager.LoadScene(0);
     }
 
@@ -80,12 +89,11 @@ public class UI : MonoBehaviour
     private void ChooseConfirm_Clicked()
     {
         chooseTeamView.SetActive(false);
-        GameManager.Instance.SetVisibleTeamPlatforms(false);
+        GameManager.Single.SetVisibleTeamPlatforms(false);
 
-        if (GameManager.Instance.mapGenerated)
+        if (GameManager.Single.mapGenerated)
         {
-            
-            GameManager.Instance.SpawnPlayer();
+            GameManager.Single.SpawnPlayer();
             teamProgress.SetActive(true);
             aim.gameObject.SetActive(true);
         }
@@ -102,12 +110,12 @@ public class UI : MonoBehaviour
 
         if (waitWorldGenerate.activeInHierarchy)
         {
-            if (GameManager.Instance.mapGenerated)
+            if (GameManager.Single.mapGenerated)
             {
                 waitWorldGenerate.SetActive(false);
                 teamProgress.SetActive(true);
                 aim.gameObject.SetActive(true);
-                GameManager.Instance.SpawnPlayer();
+                GameManager.Single.SpawnPlayer();
             }
         }
 
@@ -116,9 +124,9 @@ public class UI : MonoBehaviour
 
     private void CountersUpdate()
     {
-        var playerTeamAnniged = (float)GameManager.Instance.GetPlayerTeamAnniged();
-        var enemyTeamAnniged = (float)GameManager.Instance.GetEnemyTeamAnniged();
-        var needAnniged = GameManager.Instance.needAnniged;
+        var playerTeamAnniged = (float)GameManager.Single.GetPlayerTeamAnniged();
+        var enemyTeamAnniged = (float)GameManager.Single.GetEnemyTeamAnniged();
+        var needAnniged = GameManager.Single.needAnniged;
 
         var playerTeamBar = (float)(needAnniged - playerTeamAnniged) / needAnniged;
         var enemyTeamBar  = (float)(needAnniged - enemyTeamAnniged) / needAnniged;
@@ -156,7 +164,7 @@ public class UI : MonoBehaviour
 
         Clear();
 
-        var datas = GameManager.Instance.charactersProgressData;
+        var datas = GameManager.Single.charactersProgressData;
         var info = datas.Select(d => d.Value).OrderBy(d => d.anniged).OrderByDescending(d => d.enemyAnniged);
 
         foreach (var data in info)

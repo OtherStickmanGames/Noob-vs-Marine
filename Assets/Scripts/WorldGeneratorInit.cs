@@ -5,9 +5,10 @@ using UnityEngine;
 
 sealed class WorldGeneratorInit : MonoBehaviour
 {
+    [SerializeField] public MapData[] maps;
     public Material mat;
     public Chunck chunckPrefab;
-    public Texture2D map;
+    
 
     public int heightMap = 50;
     public int heightWalls = 50;
@@ -30,14 +31,15 @@ sealed class WorldGeneratorInit : MonoBehaviour
 
     [ReadOnlyField] List<Character> allPlayers = new List<Character>();
 
-    float minValue = float.MaxValue;
-    float maxValue = float.MinValue;
-
-
-
     public static WorldGeneratorInit Inst;
 
     public System.Action worldCreated;
+
+    float minValue = float.MaxValue;
+    float maxValue = float.MinValue;
+
+    Texture2D map;
+    BlockIdSet blockSet;
 
     private void Start()
     {
@@ -45,7 +47,7 @@ sealed class WorldGeneratorInit : MonoBehaviour
 
         Init();
 
-        allPlayers = GameManager.Instance.allPlayers;
+        allPlayers = GameManager.Single.allPlayers;
     }
 
     private void Update()
@@ -69,6 +71,8 @@ sealed class WorldGeneratorInit : MonoBehaviour
 
     public void Init()
     {
+        InitMap();
+
         blockVerticesSet = new Dictionary<BlockSide, List<Vector3>>();
         blockTrianglesSet = new Dictionary<BlockSide, List<int>>();
 
@@ -441,32 +445,55 @@ sealed class WorldGeneratorInit : MonoBehaviour
     public byte GeneratedBlockID(int x, int y, int z)
     {
         var color = map.GetPixel(x, z);
-        var h = color.r;
-        var build = color.g;
+        var r = color.r;
+        var g = color.g;
         var b = color.b;
 
+        var h = (r + g + b) / 3f;
         var value = h * (heightMap - 5);
 
         if (y < 1)
-            return 70;
+            return (byte)blockSet.bottom;
 
         if (x < 0 || x >= map.width || z < 0 || z >= map.width)
         {
+            var ids = blockSet.mainIDs;
+            var length = ids.Length;
+            var idx = Random.Range(0, length);
             //if (y < heightMap - 5)
             //{
-                return (byte)Random.Range(53, 60);
+                return (byte)ids[idx];
             //}
         }
 
         if (value > y)
         {
-            if (build > h + 0.01f)
-                return 51;
+            var ids = blockSet.mainIDs;
+            int length;// = ids.Length;
+            int idx;
 
-            if (b > h)
-                return 2;
+            if (g > r + 0.08f && g > b + 0.08f)
+            {
+                return (byte)blockSet.greenPixel;
+            }
 
-            return (byte)Random.Range(53, 60);
+            if (b > r + 0.08f)
+            {
+                ids = blockSet.bluePixelBlocks;
+                length = ids.Length;
+                idx = Random.Range(0, length);
+                return (byte)blockSet.bluePixelBlocks[idx];
+            }
+
+            if(r > b + 0.08f && r > b + 0.08f)
+            {
+                return (byte)blockSet.redPixel;
+            }
+
+            ids = blockSet.mainIDs;
+            length = ids.Length;
+            idx = Random.Range(0, length);
+            return (byte)ids[idx];
         }
         else
             return 0;
@@ -749,6 +776,52 @@ sealed class WorldGeneratorInit : MonoBehaviour
         }
 
         return chuncks[chunckKey];
+    }
+
+    void InitMap()
+    {
+        var mapData = maps[MapIdx];
+        map = mapData.map;
+        blockSet = mapData.blockSet;
+
+        GameManager.Single.SetSpawnPoints(mapData.spawnTeamOne, mapData.spawnTeamTwo);
+    }
+
+    [System.Serializable]
+    public class MapData
+    {
+        public Texture2D map;
+        public Transform spawnTeamOne;
+        public Transform spawnTeamTwo;
+        public BlockIdSet blockSet;
+    }
+
+    [System.Serializable]
+    public class BlockIdSet
+    {
+        public BlockID bottom;
+        public BlockID[] mainIDs;
+        public BlockID redPixel;
+        public BlockID greenPixel;
+        public BlockID[] bluePixelBlocks;
+    }
+
+    public static int MapIdx
+    {
+        get
+        {
+            if (PlayerPrefs.HasKey("mapIdx"))
+            {
+                return PlayerPrefs.GetInt("mapIdx");
+            }
+            return 0;
+        }
+
+        set
+        {
+            PlayerPrefs.SetInt("mapIdx", value);
+            PlayerPrefs.Save();
+        }
     }
 }
 

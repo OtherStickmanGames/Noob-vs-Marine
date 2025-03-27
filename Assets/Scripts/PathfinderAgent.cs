@@ -49,12 +49,12 @@ public class PathfinderAgent : MonoBehaviour
         EventsHolder.aiSpawned?.Invoke(this);
 
         // Делаем в качестве цели только игрока с вероятностью в 30%
-        if (GameManager.Instance.player && GameManager.Instance.player.Character.team != character.team)
+        if (GameManager.Single.player && GameManager.Single.player.Character.team != character.team)
         {
             if (Random.Range(0, 100) < 30)
             {
                 playerHunter = true;
-                GameManager.Instance.onPlayerAnniged.AddListener(Player_Anniged);
+                GameManager.Single.onPlayerAnniged.AddListener(Player_Anniged);
             }
         }
 
@@ -299,9 +299,9 @@ public class PathfinderAgent : MonoBehaviour
 
     void SetRandomTarget()
     {
-        if (playerHunter && GameManager.Instance.player)
+        if (playerHunter && GameManager.Single.player)
         {
-            target = GameManager.Instance.player.Character;
+            target = GameManager.Single.player.Character;
             if (target != null)
             {
                 return;
@@ -319,7 +319,7 @@ public class PathfinderAgent : MonoBehaviour
     List<Character> GetTargets()
     {
         targets.Clear();
-        var allPlayers = GameManager.Instance.allPlayers;
+        var allPlayers = GameManager.Single.allPlayers;
         for (int i = 0; i < allPlayers.Count; i++)
         {
             var p = allPlayers[i];

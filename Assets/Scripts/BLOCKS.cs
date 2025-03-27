@@ -16,5 +16,20 @@ public static class BLOCKS
     public const byte ACTUATOR_ROTARY = 91;
     public const byte STEERING = 92;
     public const byte SIMPLE_WORKBENCH = 100;
+}
 
+public enum BlockID : byte
+{
+    STONE = 2,
+    WOOD = 8,
+    BADROCK = 70,
+    SNOW = 51,
+    ICE_1 = 53,
+    ICE_2 = 54,
+    ICE_3 = 55,
+    ICE_4 = 59,
+    DESERT_1 = 60,
+    DESERT_2 = 61, 
+    DESERT_3 = 62,
+    DARK_DESERT_1 = 63,
 }
