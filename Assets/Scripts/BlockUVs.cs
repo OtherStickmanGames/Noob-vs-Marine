@@ -69,6 +69,10 @@ public struct BlockUVS
                 return new BlockUVS(5, 12);
             case 11:// Доски
                 return new BlockUVS(4, 15);
+            case 12:// IRON BLOCK
+                return new BlockUVS(0, 11);
+            case 14:// STONE_BRICK_1 BLOCK
+                return new BlockUVS(4, 13);
             case 30:// Железная руда
                 return new BlockUVS(1, 13);
             case 31:// Селитра
@@ -79,14 +83,14 @@ public struct BlockUVS
                 return new BlockUVS(3, 14);
             case 88:// Engine
                 return new BlockUVS(14, 6);
-            case 90:// Actuator
-                return new BlockUVS(5, 2);
-            case 91:// Actuator Rotary
-                return new BlockUVS(5, 1);
-            case 92:// Steering 
-                return new BlockUVS(4, 2);
-            case 100:// Простой верстак
-                return new BlockUVS(15, 0);
+            case 90:// SAND_1
+                return new BlockUVS(2, 14);
+            case 91:// DESERET_DIRT_1
+                return new BlockUVS(11, 1);
+            case 92:// DESERET_DIRT_2 
+                return new BlockUVS(11, 2);
+            case 93:// DESERET_DIRT_3
+                return new BlockUVS(12, 1);
             case 101:// Верстак
                 return new BlockUVS(11, 13);
             case 102:// Печь

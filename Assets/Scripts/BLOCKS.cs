@@ -22,6 +22,8 @@ public enum BlockID : byte
 {
     STONE = 2,
     WOOD = 8,
+    IRON = 12,
+    STONE_BRICK_1 = 14,
     BADROCK = 70,
     SNOW = 51,
     ICE_1 = 53,
@@ -32,4 +34,8 @@ public enum BlockID : byte
     DESERT_2 = 61, 
     DESERT_3 = 62,
     DARK_DESERT_1 = 63,
+    SAND_1 = 90,
+    DESERT_DIRT_1 = 91,
+    DESERT_DIRT_2 = 92,
+    DESERT_DIRT_3 = 93,
 }

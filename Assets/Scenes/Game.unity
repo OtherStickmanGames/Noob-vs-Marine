@@ -42,8 +42,7 @@ RenderSettings:
 --- !u!157 &3
 LightmapSettings:
   m_ObjectHideFlags: 0
-  serializedVersion: 13
-  m_BakeOnSceneLoad: 0
+  serializedVersion: 12
   m_GISettings:
     serializedVersion: 2
     m_BounceScale: 1
@@ -285,6 +284,37 @@ Transform:
   - {fileID: 1614128746}
   - {fileID: 1089788752}
   m_Father: {fileID: 1766799975}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &96655482
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 96655483}
+  m_Layer: 0
+  m_Name: Spawn Point Two
+  m_TagString: Untagged
+  m_Icon: {fileID: 2974397684917235467, guid: 0000000000000000d000000000000000, type: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &96655483
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 96655482}
+  serializedVersion: 2
+  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalPosition: {x: 250, y: 99.5, z: 460}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 2048575511}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &146870000
 GameObject:
@@ -1693,16 +1723,28 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   maps:
-  - map: {fileID: 2800000, guid: a95b6ecf6ac410849923a2a76e19561d, type: 3}
-    spawnTeamOne: {fileID: 1614128746}
-    spawnTeamTwo: {fileID: 1089788752}
+  - name: "\u041F\u0440\u043E\u0442\u0438\u0432\u043E\u0441\u0442\u043E\u044F\u043D\u0438\u0435"
+    map: {fileID: 2800000, guid: 92f51bab4d5a4f34482e2554c6469a7e, type: 3}
+    spawnTeamOne: {fileID: 1760130634}
+    spawnTeamTwo: {fileID: 96655483}
     blockSet:
-      bottom: 70
-      mainIDs: 3d3c3d3e3d
-      redPixel: 63
-      greenPixel: 60
-      bluePixelBlocks: 3c023c3e
-  - map: {fileID: 2800000, guid: 205a2c7351f66a54d8a6f5d4886f874a, type: 3}
+      bottom: 55
+      mainIDs: 5a5b5a5c5a3d5a
+      redPixel: 12
+      greenPixel: 14
+      bluePixelBlocks: 33
+  - name: "\u0411\u0435\u0437 \u0412\u0430\u0440\u0438\u0430\u043D\u0442\u043E\u0432"
+    map: {fileID: 2800000, guid: 667e5b1c05b88004f8f3e6402c6b541e, type: 3}
+    spawnTeamOne: {fileID: 1893975093}
+    spawnTeamTwo: {fileID: 2077537533}
+    blockSet:
+      bottom: 51
+      mainIDs: 3f5d0e
+      redPixel: 2
+      greenPixel: 2
+      bluePixelBlocks: 3d3e5b5c
+  - name: "\u0425\u043E\u043B\u043E\u0434"
+    map: {fileID: 2800000, guid: 205a2c7351f66a54d8a6f5d4886f874a, type: 3}
     spawnTeamOne: {fileID: 178976984}
     spawnTeamTwo: {fileID: 1528434029}
     blockSet:
@@ -1711,6 +1753,16 @@ MonoBehaviour:
       redPixel: 70
       greenPixel: 51
       bluePixelBlocks: 02
+  - name: "\u041C\u0438\u043D\u0438 \u041F\u0438\u043B\u043E\u043D\u044B"
+    map: {fileID: 2800000, guid: a95b6ecf6ac410849923a2a76e19561d, type: 3}
+    spawnTeamOne: {fileID: 1614128746}
+    spawnTeamTwo: {fileID: 1089788752}
+    blockSet:
+      bottom: 70
+      mainIDs: 3d3c3d3e3d
+      redPixel: 63
+      greenPixel: 60
+      bluePixelBlocks: 3c023c3e
   mat: {fileID: 2100000, guid: 1272246df8a85b84492050d73fcc87da, type: 2}
   chunckPrefab: {fileID: 6435682805956131419, guid: 34c2208df1a928541a6cc754e8cfbf64,
     type: 3}
@@ -8293,6 +8345,39 @@ MonoBehaviour:
   label: {fileID: 1657076026}
   outline: {fileID: 683849337}
   transcurancy: 0.38
+--- !u!1 &1501509928
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1501509929}
+  m_Layer: 0
+  m_Name: Map 3
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1501509929
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1501509928}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 1893975093}
+  - {fileID: 2077537533}
+  m_Father: {fileID: 1766799975}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &1528434028
 GameObject:
   m_ObjectHideFlags: 0
@@ -10601,6 +10686,37 @@ MonoBehaviour:
   defeatColor: {r: 0.766, g: 0.26656803, b: 0.26656803, a: 1}
   winColor: {r: 0.37431374, g: 0.83, b: 0.40360788, a: 1}
   btnPlayAgain: {fileID: 1716509262}
+--- !u!1 &1760130633
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1760130634}
+  m_Layer: 0
+  m_Name: Spawn Point One
+  m_TagString: Untagged
+  m_Icon: {fileID: 5721338939258241955, guid: 0000000000000000d000000000000000, type: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1760130634
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1760130633}
+  serializedVersion: 2
+  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalPosition: {x: 250, y: 99.5, z: 59}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 2048575511}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &1766799974
 GameObject:
   m_ObjectHideFlags: 0
@@ -10632,6 +10748,8 @@ Transform:
   m_Children:
   - {fileID: 1806623692}
   - {fileID: 92918129}
+  - {fileID: 2048575511}
+  - {fileID: 1501509929}
   m_Father: {fileID: 491976620}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &1806623691
@@ -11261,6 +11379,37 @@ CanvasRenderer:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1846770515}
   m_CullTransparentMesh: 1
+--- !u!1 &1893975092
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1893975093}
+  m_Layer: 0
+  m_Name: Spawn Point One
+  m_TagString: Untagged
+  m_Icon: {fileID: 5721338939258241955, guid: 0000000000000000d000000000000000, type: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1893975093
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1893975092}
+  serializedVersion: 2
+  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalPosition: {x: 250, y: 99.5, z: 59}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 1501509929}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &1912125883
 GameObject:
   m_ObjectHideFlags: 0
@@ -11420,12 +11569,76 @@ CanvasRenderer:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1912125883}
   m_CullTransparentMesh: 1
+--- !u!1 &2048575510
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 2048575511}
+  m_Layer: 0
+  m_Name: Map 2
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &2048575511
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2048575510}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 1760130634}
+  - {fileID: 96655483}
+  m_Father: {fileID: 1766799975}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!4 &2065131322 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 2412051845183832847, guid: f54c00b2f84ca4d40afa5f06c85e2e34,
     type: 3}
   m_PrefabInstance: {fileID: 584222829}
   m_PrefabAsset: {fileID: 0}
+--- !u!1 &2077537532
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 2077537533}
+  m_Layer: 0
+  m_Name: Spawn Point Two
+  m_TagString: Untagged
+  m_Icon: {fileID: 2974397684917235467, guid: 0000000000000000d000000000000000, type: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &2077537533
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2077537532}
+  serializedVersion: 2
+  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalPosition: {x: 250, y: 99.5, z: 460}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 1501509929}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &2078394336
 GameObject:
   m_ObjectHideFlags: 0

@@ -1,2 +1,2 @@
-Build path: H:/IGROSTROY/Legacy 6/WGL
-Build number: 11
+Build path: D:/GAME DEVELOP/Legacy/WGL
+Build number: 13

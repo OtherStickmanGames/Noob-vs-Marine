@@ -790,6 +790,7 @@ sealed class WorldGeneratorInit : MonoBehaviour
     [System.Serializable]
     public class MapData
     {
+        public string name;
         public Texture2D map;
         public Transform spawnTeamOne;
         public Transform spawnTeamTwo;
