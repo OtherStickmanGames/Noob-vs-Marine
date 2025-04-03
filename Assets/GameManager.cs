@@ -51,7 +51,8 @@ public class GameManager : MonoBehaviour
     [HideInInspector] public UnityEvent onPlayerTeamWin;
     [HideInInspector] public UnityEvent onEnemyTeamWin;
 
-
+    FreeFlyCamera freeFlyCamera;
+    CinemachineBrain cinemachineBrain;
 
     private void Awake()
     {
@@ -60,6 +61,11 @@ public class GameManager : MonoBehaviour
         Single = this;
 
         MainCamera = Camera.main;
+
+        cinemachineBrain = MainCamera.GetComponent<CinemachineBrain>();
+
+        freeFlyCamera = MainCamera.GetComponent<FreeFlyCamera>();
+        freeFlyCamera.enabled = false;
 
         annigedCounter.Add(Character.Team.One, 0);
         annigedCounter.Add(Character.Team.Two, 0);
@@ -340,6 +346,14 @@ public class GameManager : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.Escape))
         {
             Application.Quit();
+        }
+#endif
+
+#if !UNITY_WEBGL
+        if (Input.GetKeyDown(KeyCode.H))
+        {
+            cinemachineBrain.enabled = !cinemachineBrain.enabled;
+            freeFlyCamera.enabled = !freeFlyCamera.enabled;
         }
 #endif
     }

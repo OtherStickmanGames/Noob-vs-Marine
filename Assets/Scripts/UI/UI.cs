@@ -69,7 +69,9 @@ public class UI : MonoBehaviour
 
     private void PlayAgain_Clicked()
     {
+#if UNITY_WEBGL
         YG.YandexGame.FullscreenShow();
+#endif
 
         WorldGeneratorInit.MapIdx++;
         if (WorldGeneratorInit.MapIdx >= WorldGeneratorInit.Inst.maps.Length)

@@ -1172,6 +1172,10 @@ PrefabInstance:
     - targetCorrespondingSourceObject: {fileID: 8944336655422409498, guid: f6d148d888ffbf54b9afe9936dfaec1f,
         type: 3}
       insertIndex: -1
+      addedObject: {fileID: 440618818}
+    - targetCorrespondingSourceObject: {fileID: 8944336655422409498, guid: f6d148d888ffbf54b9afe9936dfaec1f,
+        type: 3}
+      insertIndex: -1
       addedObject: {fileID: 440618812}
   m_SourcePrefab: {fileID: 100100000, guid: f6d148d888ffbf54b9afe9936dfaec1f, type: 3}
 --- !u!1 &440618811 stripped
@@ -1205,6 +1209,32 @@ MonoBehaviour:
   backgroundFill:
     mode: 0
     color: {r: 1, g: 1, b: 1, a: 1}
+--- !u!114 &440618818
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 440618811}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 436275a13d4459746955fc6db5953473, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  _active: 1
+  _enableRotation: 1
+  _mouseSense: 1.8
+  _enableTranslation: 1
+  _translationSpeed: 55
+  _enableMovement: 1
+  _movementSpeed: 10
+  _boostedSpeed: 50
+  _boostSpeed: 304
+  _moveUp: 101
+  _moveDown: 113
+  _enableSpeedAcceleration: 1
+  _speedAccelerationFactor: 1.5
+  _initPositonButton: 114
 --- !u!1 &457350950
 GameObject:
   m_ObjectHideFlags: 0
@@ -1723,16 +1753,6 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   maps:
-  - name: "\u041F\u0440\u043E\u0442\u0438\u0432\u043E\u0441\u0442\u043E\u044F\u043D\u0438\u0435"
-    map: {fileID: 2800000, guid: 92f51bab4d5a4f34482e2554c6469a7e, type: 3}
-    spawnTeamOne: {fileID: 1760130634}
-    spawnTeamTwo: {fileID: 96655483}
-    blockSet:
-      bottom: 55
-      mainIDs: 5a5b5a5c5a3d5a
-      redPixel: 12
-      greenPixel: 14
-      bluePixelBlocks: 33
   - name: "\u0411\u0435\u0437 \u0412\u0430\u0440\u0438\u0430\u043D\u0442\u043E\u0432"
     map: {fileID: 2800000, guid: 667e5b1c05b88004f8f3e6402c6b541e, type: 3}
     spawnTeamOne: {fileID: 1893975093}
@@ -1763,6 +1783,16 @@ MonoBehaviour:
       redPixel: 63
       greenPixel: 60
       bluePixelBlocks: 3c023c3e
+  - name: "\u041F\u0440\u043E\u0442\u0438\u0432\u043E\u0441\u0442\u043E\u044F\u043D\u0438\u0435"
+    map: {fileID: 2800000, guid: 92f51bab4d5a4f34482e2554c6469a7e, type: 3}
+    spawnTeamOne: {fileID: 1760130634}
+    spawnTeamTwo: {fileID: 96655483}
+    blockSet:
+      bottom: 55
+      mainIDs: 5a5b5a5c5a3d5a
+      redPixel: 12
+      greenPixel: 14
+      bluePixelBlocks: 33
   mat: {fileID: 2100000, guid: 1272246df8a85b84492050d73fcc87da, type: 2}
   chunckPrefab: {fileID: 6435682805956131419, guid: 34c2208df1a928541a6cc754e8cfbf64,
     type: 3}
@@ -7744,6 +7774,150 @@ PrefabInstance:
     m_AddedGameObjects: []
     m_AddedComponents: []
   m_SourcePrefab: {fileID: 100100000, guid: caf9732433f4dc044845763962493607, type: 3}
+--- !u!1 &1389625974
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 2211564899198745197, guid: caf9732433f4dc044845763962493607,
+    type: 3}
+  m_PrefabInstance: {fileID: 1376052746}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1389625977}
+  - component: {fileID: 1389625976}
+  - component: {fileID: 1389625975}
+  m_Layer: 0
+  m_Name: YandexGame
+  m_TagString: Untagged
+  m_Icon: {fileID: 2800000, guid: 75e2137d812e0484ca28df46b6bbc6f2, type: 3}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &1389625975
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 3157483472541429372, guid: caf9732433f4dc044845763962493607,
+    type: 3}
+  m_PrefabInstance: {fileID: 1376052746}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1389625974}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7a5b227a20855044e9f75626696e0719, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  pauseType: 3
+  pauseMethod: 1
+  closingADValues:
+    timeScale: 1
+    audioPause: 0
+    cursorVisible: 0
+    cursorLockMode: 0
+  awakeSetValues: 0
+  awakeValues:
+    timeScale: 1
+    audioPause: 0
+    cursorVisible: 0
+    cursorLockMode: 0
+  customEvents:
+    OpenAd:
+      m_PersistentCalls:
+        m_Calls: []
+      m_CallsDirty: 1
+    CloseAd:
+      m_PersistentCalls:
+        m_Calls: []
+      m_CallsDirty: 1
+  logPause: 0
+  eventSystem: {fileID: 0}
+--- !u!114 &1389625976
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 2211564899198745196, guid: caf9732433f4dc044845763962493607,
+    type: 3}
+  m_PrefabInstance: {fileID: 1376052746}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1389625974}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 404d6214ebdd58d43a94c7ed650dc2f1, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  infoYG: {fileID: 11400000, guid: 162644796a8b0d044bce3d6fda0641e3, type: 2}
+  singleton: 1
+  ResolvedAuthorization:
+    m_PersistentCalls:
+      m_Calls: []
+    m_CallsDirty: 1
+  RejectedAuthorization:
+    m_PersistentCalls:
+      m_Calls: []
+    m_CallsDirty: 1
+  OpenFullscreenAd:
+    m_PersistentCalls:
+      m_Calls: []
+    m_CallsDirty: 1
+  CloseFullscreenAd:
+    m_PersistentCalls:
+      m_Calls: []
+    m_CallsDirty: 1
+  ErrorFullscreenAd:
+    m_PersistentCalls:
+      m_Calls: []
+    m_CallsDirty: 1
+  OpenVideoAd:
+    m_PersistentCalls:
+      m_Calls: []
+    m_CallsDirty: 1
+  CloseVideoAd:
+    m_PersistentCalls:
+      m_Calls: []
+    m_CallsDirty: 1
+  RewardVideoAd:
+    m_PersistentCalls:
+      m_Calls: []
+    m_CallsDirty: 1
+  ErrorVideoAd:
+    m_PersistentCalls:
+      m_Calls: []
+    m_CallsDirty: 1
+  PurchaseSuccess:
+    m_PersistentCalls:
+      m_Calls: []
+    m_CallsDirty: 1
+  PurchaseFailed:
+    m_PersistentCalls:
+      m_Calls: []
+    m_CallsDirty: 1
+  PromptDo:
+    m_PersistentCalls:
+      m_Calls: []
+    m_CallsDirty: 1
+  PromptFail:
+    m_PersistentCalls:
+      m_Calls: []
+    m_CallsDirty: 1
+  ReviewDo:
+    m_PersistentCalls:
+      m_Calls: []
+    m_CallsDirty: 1
+  timeOnOpenRewardedAds: 0
+--- !u!4 &1389625977
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 2211564899198745199, guid: caf9732433f4dc044845763962493607,
+    type: 3}
+  m_PrefabInstance: {fileID: 1376052746}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1389625974}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &1403257382
 GameObject:
   m_ObjectHideFlags: 0
