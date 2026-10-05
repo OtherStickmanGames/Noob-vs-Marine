@@ -82,8 +82,8 @@ public class Grenka : MonoBehaviour
 
         foreach (var character in chars)
         {
-            character.healthComponent.Value -= damage;
             character.healthComponent.LastDamager = owner;
+            character.healthComponent.Value -= damage;
         }
 
         if (destroyedBlocks.Count < 11)

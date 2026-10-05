@@ -69,7 +69,11 @@ public class Projectile : MonoBehaviour
                     health = raycastHit.transform.GetComponentInParent<HealthComponent>();
                 health.LastDamager = owner;
                 health.Value -= damage;
-                health.valueChanged += Health_Changed;
+
+                if (health.Value <= 0)
+                {
+                    PhysicsExplosioner.Boom(raycastHit.point, 1.1f, 380);
+                }
             }
 
             if (raycastHit.transform.gameObject.layer == 9)
@@ -127,14 +131,6 @@ public class Projectile : MonoBehaviour
         //}
 
         previousPos = transform.position;
-    }
-
-    private void Health_Changed(HealthComponent health, Character damager)
-    {
-        if(health.Value <= 0)
-        {
-            PhysicsExplosioner.Boom(raycastHit.point, 1.1f, 380);
-        }
     }
 
     public static readonly Vector3[] faceChecks = new Vector3[6]
