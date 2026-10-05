@@ -11,17 +11,20 @@ public class PathfinderAgent : MonoBehaviour
     public GameObject hip;
     public float rayLength = 10;
     public Vector3 rayOffset;
+    [Tooltip("Пауза перед следующим поиском пути, случайно от min до max секунд")]
+    public float minPathfindDelay = 1f;
+    public float maxPathfindDelay = 2f;
 
     [ReadOnlyField] public Character target;
     [ReadOnlyField] public Character character;
     [ReadOnlyField] public State state;
-    [ReadOnlyField] public bool pathfindAvailable;
     [ReadOnlyField] public float lifetime;
 
-    public List<PathPoint> path = new List<PathPoint>();
+    public List<Vector3> path = new List<Vector3>();
 
     Pathfinder pathfinder;
-    PathPoint point = null;
+    Vector3 point;
+    bool hasPoint;
     MoveComponent moveComponent;
     Coroutine checkShotThroughAllyRoutine;
 
@@ -33,17 +36,18 @@ public class PathfinderAgent : MonoBehaviour
     float timerShotThroughAllyThresold;
     float checkDistToTargetTimer;
     float checkTargetTimer;
+    float pathfindTimer;
+    float pathfindDelay;
     bool playerHunter;
     bool pathfindingStarted;
 
 
     private void Start()
     {
-        pathfinder = FindObjectOfType<Pathfinder>();
+        pathfinder = Pathfinder.Single;
         moveComponent = GetComponent<MoveComponent>();
         character = GetComponent<Character>();
 
-        pathfinder.onAvailable += Pathfinder_Availabled;
         timerShotThroughAllyThresold = Random.Range(0.8f, 1.3f);
 
         EventsHolder.aiSpawned?.Invoke(this);
@@ -57,8 +61,11 @@ public class PathfinderAgent : MonoBehaviour
                 GameManager.Single.onPlayerAnniged.AddListener(Player_Anniged);
             }
         }
+    }
 
-        StartCoroutine(InitPointsAsync());
+    private void OnDestroy()
+    {
+        GameManager.Single.onPlayerAnniged.RemoveListener(Player_Anniged);
     }
 
     private void Player_Anniged()
@@ -67,57 +74,10 @@ public class PathfinderAgent : MonoBehaviour
         SetRandomTarget();
     }
 
-    private void Pathfinder_Availabled()
-    {
-        StartCoroutine(Delay());
-
-        IEnumerator Delay()
-        {
-            yield return new WaitForSeconds(0.8f);
-
-            InitPoints();
-
-            pathfindAvailable = true;
-        }
-    }
-
-    void InitPoints()
-    {
-        foreach (var point in pathfinder.points)
-        {
-            point.paths.Add(this, new PathPoint.PathData());
-        }
-    }
-
-    IEnumerator InitPointsAsync()
-    {
-        pathfindAvailable = false;
-
-        var countPoints = pathfinder.points.Count;
-        var asyncStep = countPoints / Pathfinder.ASYNC_POINTS_STEP;
-
-        for (int i = 0; i < countPoints; i++)
-        {
-            pathfinder.points[i].paths.Add(this, new PathPoint.PathData());
-
-            if(i % asyncStep == 0)
-            {
-                yield return null;
-                //print("разгрузили");
-            }
-        }
-
-        pathfindAvailable = true;
-        zakonchil = true;
-    }
-
-    public bool zakonchil;
-
-    
-
     public void LogicUpdate()
     {
         lifetime += Time.deltaTime;
+        pathfindTimer += Time.deltaTime;
 
         var isThereEnemy = CheckNearEnemy();
 
@@ -159,9 +119,10 @@ public class PathfinderAgent : MonoBehaviour
 
         if (path.Count > 0)
         {
-            if (point == null)
+            if (!hasPoint)
             {
                 point = path[0];
+                hasPoint = true;
             }
         }
         else
@@ -170,22 +131,22 @@ public class PathfinderAgent : MonoBehaviour
             //CheckNearEnemy();
         }
 
-        if (point)
+        if (hasPoint)
         {
             SetTargetPos();
 
             var distance = Vector3.Distance(transform.position, targetPos);
             if (distance < 1.1f)
             {
-                path.Remove(point);
-                point = null;
+                path.RemoveAt(0);
+                hasPoint = false;
                 moveComponent.Movenment = Vector2.zero;
                 randomOffset = new Vector2(Random.Range(-0.1f, 0.1f), Random.Range(-0.1f, 0.1f)) * 30f;
             }
             else
             {
                 var minePos2 = new Vector2(transform.position.x, transform.position.z);
-                var pointPos2 = new Vector2(point.transform.position.x, point.transform.position.z);
+                var pointPos2 = new Vector2(point.x, point.z);
                 pointPos2 += randomOffset;
                 var movenment = (pointPos2 - minePos2).normalized;
 
@@ -209,9 +170,9 @@ public class PathfinderAgent : MonoBehaviour
 
     void SetTargetPos()
     {
-        targetPos.x = point.transform.position.x;
+        targetPos.x = point.x;
         targetPos.y = transform.position.y;
-        targetPos.z = point.transform.position.z;
+        targetPos.z = point.z;
         targetPos.x += randomOffset.x;
         targetPos.z += randomOffset.y;
     }
@@ -253,9 +214,6 @@ public class PathfinderAgent : MonoBehaviour
 
     public void CheckTarget()
     {
-        if (!pathfindAvailable)
-            return;
-
         checkTargetTimer += Time.deltaTime * Random.Range(1f, 1.8f);
 
         if(checkTargetTimer > 0.5f)
@@ -291,7 +249,7 @@ public class PathfinderAgent : MonoBehaviour
             if (dist < character.distanceToAtttack)
             {
                 path.Clear();
-                point = null;
+                hasPoint = false;
                 moveComponent.Movenment = Vector2.zero;
             }
         }
@@ -334,16 +292,15 @@ public class PathfinderAgent : MonoBehaviour
 
     void Pathfinding()
     {
-        if (!pathfindAvailable)
-            return;
-
         if (!moveComponent.Grounded)
             return;
 
-        if (!pathfindingStarted)
+        // Поиск теперь занимает один кадр, поэтому между поисками выдерживаем паузу,
+        // иначе бот перестраивал бы путь каждый кадр
+        if (!pathfindingStarted && pathfindTimer > pathfindDelay)
         {
             pathfindingStarted = true;
-            StartCoroutine(pathfinder.FindPath(this, target.transform));
+            pathfinder.RequestPath(this, target.transform.position);
             state = State.Finding;
         }
     }
@@ -365,52 +322,51 @@ public class PathfinderAgent : MonoBehaviour
     void SetIdle()
     {
         path.Clear();
-        point = null;
+        hasPoint = false;
         moveComponent.Movenment = Vector2.zero;
         character.IsShot = false;
     }
 
-    public void SetPath(List<PathPoint> path)
+    // foundPath — общий буфер Pathfinder, поэтому точки копируются в свой список
+    public void SetPath(List<Vector3> foundPath)
     {
         state = State.Found;
 
         if (character.IsAnig)
-        {
-            pathfinder.RemoveAgentFromPoints(this);
-            return;
-        }
-
-        if (!this)// HOT FIX
             return;
 
         pathfindingStarted = false;
+        pathfindTimer = 0;
+        pathfindDelay = Random.Range(minPathfindDelay, maxPathfindDelay);
 
-        foreach (var pathPoint in path)
+        path.Clear();
+        for (int i = 0; i < foundPath.Count; i++)
         {
-            pathPoint.CalculateDistanceToA(transform, this);
+            path.Add(foundPath[i]);
         }
-        //print(path.Count + " количество");
-        if (path.Any())
-        {
-            List<PathPoint> sorted = path.OrderBy(p => p.paths[this].distanceToA).ToList();
 
-            var nearest = sorted.First();
-            var idx = path.IndexOf(nearest);
+        if (path.Count > 0)
+        {
+            // Ближайшая к боту точка пути, из равных первая
+            var idx = 0;
+            var nearestDistance = Vector3.Distance(transform.position, path[0]);
+            for (int i = 1; i < path.Count; i++)
+            {
+                var distance = Vector3.Distance(transform.position, path[i]);
+                if (distance < nearestDistance)
+                {
+                    nearestDistance = distance;
+                    idx = i;
+                }
+            }
+
             if (idx + 2 < path.Count)
                 idx++;
 
-            //print(idx);
-            for (int i = 0; i <= idx; i++)
-            {
-                path.RemoveAt(0);
-            }
+            path.RemoveRange(0, idx + 1);
         }
 
-        this.path = path;
-
-        point = null;
-
-        //pathfinder.FindPath(this, target.transform);
+        hasPoint = false;
     }
 
     float checkTimer;
@@ -420,7 +376,7 @@ public class PathfinderAgent : MonoBehaviour
     {
         checkTimer += Time.deltaTime;
 
-        if (checkShotThroughAllyRoutine == null && !point && checkTimer > timerShotThroughAllyThresold && character.shotHits != null)
+        if (checkShotThroughAllyRoutine == null && !hasPoint && checkTimer > timerShotThroughAllyThresold && character.shotHits != null)
         {
             checkShotThroughAllyRoutine = StartCoroutine(Async());
 
@@ -470,7 +426,20 @@ public class PathfinderAgent : MonoBehaviour
                 //checkTimer = 0;
             }
 
-            
+
+        }
+    }
+
+    // Текущий путь бота в окне Scene, когда бот выделен
+    private void OnDrawGizmosSelected()
+    {
+        Gizmos.color = Color.yellow;
+        var from = transform.position;
+        foreach (var pathPoint in path)
+        {
+            Gizmos.DrawLine(from, pathPoint);
+            Gizmos.DrawSphere(pathPoint, 0.5f);
+            from = pathPoint;
         }
     }
 

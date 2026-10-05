@@ -284,7 +284,6 @@ public class GameManager : MonoBehaviour
         var pos = spawnPoint.position + new Vector3(randomOffset.x, 0, randomOffset.y);
         var ai = Instantiate(prefab, pos, Quaternion.identity);
         ai.team = team;
-        ai.GetComponent<PathfinderAgent>().pathfindAvailable = true;
         ai.onAnnig += AI_Anniged;
         ai.nickname = character.nickname;
     }

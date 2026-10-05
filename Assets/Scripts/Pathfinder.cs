@@ -1,31 +1,43 @@
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
-using System.Linq;
 using System;
-using Random = UnityEngine.Random;
 
 public class Pathfinder : MonoBehaviour
 {
     [SerializeField] bool visiblePoints;
-    [SerializeField] PathPoint pointPrefab;
-    [SerializeField] Transform pointParent;
+    [SerializeField] OverlapType overlapType = OverlapType.Cube;
     [SerializeField] int startY = 10;
     [SerializeField] int widthMap = 32;
     [SerializeField] int heightMap = 32;
     [SerializeField] int pointWidth = 8;
     [SerializeField] int pointheight = 8;
 
-    public List<PathPoint> points = new List<PathPoint>();
-    [ReadOnlyField] public List<PathPoint> availablePoints = new List<PathPoint>();
-    Dictionary<Vector3, PathPoint> pointsByPos = new Dictionary<Vector3, PathPoint>();
-
-    int countPoints;
+    [Header("PERFORMANCE")]
+    [Tooltip("Сколько точек пути перепроверять на пересечение с блоками за кадр")]
+    [SerializeField] int overlapChecksPerFrame = 300;
+    [Tooltip("Сколько поисков пути запускать за кадр. Остальные ждут следующих кадров")]
+    [SerializeField] int maxSearchesPerFrame = 2;
 
     public Action onAvailable;
 
-    public const int ASYNC_POINTS_STEP = 180;
+    public static Pathfinder Single;
 
+    readonly List<PathRequest> requests = new List<PathRequest>();
+    readonly List<Vector3> pathBuffer = new List<Vector3>();// No Alloc
+
+    PathGrid grid;
+    PathSearchBatch batch;
+    int overlapCheckIdx;
+
+
+    private void Awake()
+    {
+        Single = this;
+
+        grid = new PathGrid(widthMap, heightMap, startY, pointWidth, pointheight);
+        batch = new PathSearchBatch(grid, maxSearchesPerFrame);
+    }
 
     private void Start()
     {
@@ -34,381 +46,159 @@ public class Pathfinder : MonoBehaviour
 
     public void Init()
     {
-        for (int x = 0; x <= widthMap; x += pointWidth)
+        for (int i = 0; i < grid.count; i++)
         {
-            for (int y = startY; y <= heightMap; y += pointheight)
-            {
-                for (int z = 0; z <= widthMap; z += pointWidth)
-                {
-                    var pos = new Vector3(x, y, z);
-                    var point = Instantiate(pointPrefab, pos, Quaternion.identity);
-                    point.Init(pointWidth, pointheight);
-                    point.name += $" {pos}";
-                    point.transform.SetParent(pointParent);
-                    point.gameObject.SetActive(visiblePoints);
-
-                    points.Add(point);
-                    pointsByPos.Add(pos, point);
-                }
-            }
+            CheckOverlap(i);
         }
-
-        countPoints = points.Count;
-
-        CalculateAdjacents();
-        CalculateAvailableAdjacents();
 
         onAvailable?.Invoke();
 
         StartCoroutine(RecalculateOverlap());
     }
 
-
-    public IEnumerator FindPath(PathfinderAgent agent, Transform target)
+    // Запрос копится до LateUpdate, там все запросы кадра считаются параллельно
+    public void RequestPath(PathfinderAgent agent, Vector3 targetPos)
     {
-        void CalculateDistances(PathPoint p)
+        requests.Add(new PathRequest
         {
-            if (!target || !agent)
-                return;
-
-            p.CalculateDistanceToA(target, agent);
-            p.CalculateDistanceToB(agent.transform, agent);
-        }
-
-        void clear(PathPoint p)
-        {
-            if (p.paths.ContainsKey(agent))
-                p.Clear(agent);
-        }
-
-        void resetDataByPrevFinding(PathPoint p)
-        {
-            var data = p.paths[agent];
-            data.explored = false;
-            data.reachableAdded = false;
-        }
-
-        //print($"поиск запущен {agent}");
-        //yield return Clear(agent);
-        //CalculateDistances(agent, target);
-
-        yield return StartCoroutine(PointsEnumeration(CalculateDistances, clear, resetDataByPrevFinding));
-
-        CalculatePath(agent);
+            agent = agent,
+            agentPos = agent.transform.position,
+            targetPos = targetPos
+        });
     }
 
-    IEnumerator PointsEnumeration(params Action<PathPoint>[] actionWithPoint)
+    private void LateUpdate()
     {
-        var asyncStep = countPoints / ASYNC_POINTS_STEP;
+        var count = Mathf.Min(requests.Count, batch.Capacity);
 
-        for (int i = 0; i < countPoints; i++)
+        for (int i = 0; i < count; i++)
         {
-            foreach (var action in actionWithPoint)
+            batch.Schedule(requests[i].agentPos, requests[i].targetPos);
+        }
+
+        // Ждём в этом же кадре, поэтому бот не может исчезнуть, пока для него ищется путь
+        batch.Complete();
+
+        for (int i = 0; i < count; i++)
+        {
+            pathBuffer.Clear();
+
+            var length = batch.GetPathLength(i);
+            for (int p = 0; p < length; p++)
             {
-                action(points[i]);
+                pathBuffer.Add(batch.GetPathPoint(i, p));
             }
 
-            if (i % asyncStep == 0)
+            requests[i].agent.SetPath(pathBuffer);
+        }
+
+        requests.RemoveRange(0, count);
+        batch.Clear();
+    }
+
+    // Перепроверяем точки по кругу понемногу каждый кадр,
+    // чтобы разрушенные блоки открывали проходы, а новые закрывали
+    IEnumerator RecalculateOverlap()
+    {
+        while (true)
+        {
+            for (int i = 0; i < overlapChecksPerFrame; i++)
             {
-                yield return new WaitForEndOfFrame();
+                CheckOverlap(overlapCheckIdx);
+                overlapCheckIdx = (overlapCheckIdx + 1) % grid.count;
             }
+
+            yield return null;
         }
     }
 
-    //public void FindPath(PathfinderAgent agent, Transform target)
-    //{
-    //    //print($"поиск запущен {agent}");
-    //    Clear(agent);
-    //    CalculateDistances(agent, target);
-    //    CalculatePath(agent);
-    //}
-
-    
-
-    void CalculateAdjacents()
+    void CheckOverlap(int index)
     {
-        foreach (var point in points)
+        var pos = grid.GetPosition(index);
+        var length = (pointheight / 2) - 1;
+
+        grid.SetSolid(index, IsOverlap(pos, length));
+    }
+
+    bool IsOverlap(Vector3 pos, int length)
+    {
+        switch (overlapType)
         {
-            List<Vector3> offsets = new List<Vector3>();
+            case OverlapType.Sphere:
 
-            for (int x = -pointWidth; x <= pointWidth; x += pointWidth)
-            {
-                for (int y = -pointheight; y <= pointheight; y += pointheight)
+                return !IsEmptyBlock(pos + (Vector3.right * length))
+                    || !IsEmptyBlock(pos + (Vector3.left * length))
+                    || !IsEmptyBlock(pos + (Vector3.forward * length))
+                    || !IsEmptyBlock(pos + (Vector3.back * length))
+                    || !IsEmptyBlock(pos + (Vector3.up * length))
+                    || !IsEmptyBlock(pos + (Vector3.down * length));
+
+            case OverlapType.Cube:
+
+                // Проверяем углы куба Точки Пути, и если хотя бы
+                // в одном есть блок, то помечаем её как занятую
+                for (int x = -length; x <= length; x += length * 2)
                 {
-                    for (int z = -pointWidth; z <= pointWidth; z += pointWidth)
+                    for (int y = -length; y <= length; y += length * 2)
                     {
-                        var offset = new Vector3(x, y, z);
-                        if (offset == Vector3.zero)
-                            continue;
-
-                        // Пропускаем соседа сверху
-                        if (x == 0 && z == 0 && y > 0)
-                            continue;
-
-                        offsets.Add(offset);
-                    }
-                }
-            }
-
-            offsets = offsets.OrderBy(o => o.magnitude).ToList();
-
-            //print("=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-");
-            foreach (var offset in offsets)
-            {
-                //print(offset);
-
-                var key = point.transform.position + offset;
-                if (pointsByPos.ContainsKey(key))
-                {
-                    point.adjacents.Add(pointsByPos[key]);
-                }
-
-                // Если точка доступна и под ней находится тоже доступная
-                // значит скорее всего эа точка висит в воздухе и мы помечаем
-                // ее как недоступную
-                if (point.available)
-                {
-                    var checkDown = point.transform.position + (Vector3.down * pointheight);
-                    if (pointsByPos.ContainsKey(checkDown))
-                    {
-                        if (pointsByPos[checkDown].available)
+                        for (int z = -length; z <= length; z += length * 2)
                         {
-                            point.available = false;
-                            //print($"нашел повисшего в воздухе {point}");
+                            if (!IsEmptyBlock(pos + new Vector3(x, y, z)))
+                                return true;
                         }
                     }
                 }
-            }
+
+                return false;
         }
+
+        throw new ArgumentOutOfRangeException(nameof(overlapType), overlapType, null);
     }
 
-    public void CalculateAvailableAdjacents()
+    bool IsEmptyBlock(Vector3 globalPos)
     {
-        foreach (var point in points)
-        {
-            point.CalculateAvailableAdjacents();
-        }
+        var chunck = WorldGeneratorInit.Inst.GetChunck(globalPos);
+        if (!chunck)
+            return true;
+
+        var localblockPos = globalPos - chunck.pos;
+        int xIdx = Mathf.FloorToInt(localblockPos.x);
+        int yIdx = Mathf.FloorToInt(localblockPos.y);
+        int zIdx = Mathf.FloorToInt(localblockPos.z);
+        return chunck.blocks[xIdx, yIdx, zIdx] == 0;
     }
 
-    void CalculatePath(PathfinderAgent agent)
+    private void OnDrawGizmos()
     {
-        //availablePoints = points.FindAll(p => p.available);
+        if (!visiblePoints || !Application.isPlaying)
+            return;
 
-        availablePoints.Clear();
-        for (int i = 0; i < countPoints; i++)
+        Gizmos.color = Color.green;
+        var size = new Vector3(pointWidth, pointheight, pointWidth) * 0.15f;
+        for (int i = 0; i < grid.count; i++)
         {
-            if (points[i].available)
+            if (grid.IsAvailable(i))
             {
-                availablePoints.Add(points[i]);
+                Gizmos.DrawCube(grid.GetPosition(i), size);
             }
         }
-
-        var startNode = availablePoints.OrderBy(p => p.paths[agent].distanceToA).First();
-        startNode.SelectAsPath();
-        var endNode = availablePoints.OrderBy(p => p.paths[agent].distanceToB).First();
-        endNode.SelectAsPath();
-
-        //points.ForEach(p =>
-        //{
-        //    var data = p.paths[agent];
-        //    data.explored = false;
-        //    data.reachableAdded = false;
-        //});
-
-        //print(startNode);
-        //print($"Вычисление пути для {agent}");
-        StartCoroutine(Optos());
-
-        IEnumerator Optos()
-        {
-            int i = 0;
-
-            yield return new WaitForSeconds(Random.Range(0f, 1f));
-
-            //Queue<PathPoint> reacheable = new Queue<PathPoint>();
-            //reacheable.Enqueue(startNode);
-            List<PathPoint> reacheble_2 = new List<PathPoint> { startNode };
-            List<PathPoint> explored = new List<PathPoint>();
-
-            startNode.paths[agent].cost = 0;
-
-            while (reacheble_2.Count > 0)
-            {
-                i++;
-
-                var node = ChooseNode(reacheble_2, agent);
-
-                if (endNode == node)
-                    break;
-
-                reacheble_2.Remove(node);
-                explored.Add(node);
-                node.paths[agent].explored = true;
-
-                int ebalo = 0;
-                int countAdjacents = node.availableAdjacents.Count;
-                for (int idxAdjacent = 0; idxAdjacent < countAdjacents; idxAdjacent++)
-                {
-                   
-                    var adjacent = node.availableAdjacents[idxAdjacent];
-
-                    //if (!adjacent.paths.ContainsKey(agent))
-                    //{
-                    //    print($"{agent} =-= {agent.lifetime}");
-                    //}
-
-                    if (!adjacent.paths[agent].explored && !adjacent.paths[agent].reachableAdded)
-                    // Рабочий вариант, но в процессе опитимизации поменял
-                    //if (!explored.Contains(adjacent) && !reacheble_2.Contains(adjacent))
-                    {
-                        //print(explored.Contains(adjacent));
-                        //adjacent.previous = point;
-                        //reacheable.Enqueue(adjacent);
-                        reacheble_2.Add(adjacent);
-                        adjacent.paths[agent].reachableAdded = true;
-                    }
-                    //}
-                    //catch (Exception e)
-                    //{
-                    //    Debug.LogError(agent.lifetime);
-                    //    throw;
-                    //}
-
-                    if (heightMap * heightMap + 1 < adjacent.paths[agent].cost)
-                    {
-                        adjacent.paths[agent].previous = node;
-                        var y = adjacent.transform.position.y;
-                        adjacent.paths[agent].cost = (int)(y * y);
-                    }
-                    //print(agent);
-                    if (agent.path.Count > 0)
-                    {
-                        yield return null;
-                    }
-
-                    //yield return null;
-                    ebalo++;
-                }
-                //print($"{reacheble_2.Count} =-=- {ebalo} для {node} =-=-=-=- {explored.Count}");
-
-                if (node != startNode)
-                    node.Select();
-
-                if (i > 1)
-                {
-                    //print("ищем..");
-                    yield return null;
-                    i = 0;
-                }
-
-                if (agent.path.Count > 0)
-                {
-                    yield return null;
-                }
-            }
-
-            StartCoroutine(BuildPath(endNode, startNode, agent));
-        }
     }
 
-    IEnumerator BuildPath(PathPoint goalNode, PathPoint startNode, PathfinderAgent agent)
+    private void OnDestroy()
     {
-        List<PathPoint> path = new List<PathPoint>();
-        //print("Вызвано построение пути");
-        while (goalNode)
-        {
-            if (goalNode == startNode)
-            {
-                //print($"Ноды старта {startNode} и цели {goalNode} совпали");
-                break;
-            }
-            
-            path.Add(goalNode);
-
-            goalNode = goalNode.paths[agent].previous;
-            //print("обаный стыд");
-            yield return null;
-        }
-
-        foreach (var item in path)
-        {
-            item.SelectAsPath();
-        }
-
-
-        agent.SetPath(path);
-        
+        batch.Dispose();
+        grid.Dispose();
     }
 
-
-    PathPoint ChooseNode(List<PathPoint> reacheble, PathfinderAgent agent)
+    struct PathRequest
     {
-        PathPoint bestNode = reacheble.First();
-
-        foreach (var item in reacheble)
-        {
-            //if (!bestNode.paths.ContainsKey(agent) || !item.paths.ContainsKey(agent))
-            //{
-            //    print($"{agent.pathfindAvailable} =-=-= {agent.zakonchil} ### {agent.lifetime}");
-            //}
-
-            if (bestNode.paths[agent].cost > item.paths[agent].cost)
-            {
-                bestNode = item;
-            }
-        }
-
-        return bestNode;
+        public PathfinderAgent agent;
+        public Vector3 agentPos;
+        public Vector3 targetPos;
     }
-    
-    IEnumerator RecalculateOverlap()
+
+    public enum OverlapType
     {
-        foreach (var point in points)
-        {
-            point.CheckOverlap();
-
-            int countAgents = point.paths.Count;
-            var keysArray = point.paths.Keys.ToArray();
-            for (int i = 0; i < countAgents; i++)
-            {
-                var key = keysArray[i];
-                if (key == null)
-                {
-                    //point.paths.Remove(key);
-                    //print($"REMOVNUL {key}");
-                    break;
-                }
-            }
-
-            //print("Заешл");
-            yield return new WaitForSeconds(0.01f);
-
-            //GC.Collect();
-        }
-
-        print("ЗАКОНЧИЛ ЦИКЛ ПЕРЕСЧЕТА ДОСТУПНОСТИ");
-
-        StartCoroutine(RecalculateOverlap());
+        Sphere, Cube
     }
-
-    public void RemoveAgentFromPoints(PathfinderAgent agent)
-    {
-        StartCoroutine(RemoveAgentsPerfomansTest(agent));
-        //for (int i = 0; i < countPoints; i++)
-        //{
-        //    points[i].paths.Remove(agent);
-        //}
-    }
-
-    IEnumerator RemoveAgentsPerfomansTest(PathfinderAgent agent)
-    {
-        //print("Ремовим ебать");
-        for (int i = 0; i < countPoints; i++)
-        {
-            points[i].paths.Remove(agent);
-        }
-
-        yield return null;
-    }
-
 }
