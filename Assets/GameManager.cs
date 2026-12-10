@@ -234,7 +234,10 @@ public class GameManager : MonoBehaviour
 
         charactersProgressData[character.nickname].anniged++;
         print($"Damager {damager.nickname} ### {character.nickname}");
-        charactersProgressData[damager.nickname].enemyAnniged++;
+        if (character != damager)
+        {
+            charactersProgressData[damager.nickname].enemyAnniged++;
+        }
         annigedCounter[character.team]++;
         CheckGameComplete();
     }
