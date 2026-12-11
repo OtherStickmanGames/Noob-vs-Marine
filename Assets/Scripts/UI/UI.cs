@@ -107,6 +107,9 @@ public class UI : MonoBehaviour
 
     private void Update()
     {
+        if (GameManager.IsGameplayInputBlocked)
+            return;
+
         var crossPos = new Vector2(Screen.width / 2, Screen.height / 1.58f);
         aim.position = crossPos;
 

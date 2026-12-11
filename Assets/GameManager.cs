@@ -42,6 +42,8 @@ public class GameManager : MonoBehaviour
     public string playerName = "Ты";
 
     public static GameManager Single;
+    public static bool IsGameplayInputBlocked =>
+        Single != null && (Single.settingsMenuOpen || Single.settingsClosedFrame == Time.frameCount);
 
     [ReadOnlyField] public Player player;
     [ReadOnlyField] public bool mapGenerated;
@@ -53,6 +55,11 @@ public class GameManager : MonoBehaviour
 
     FreeFlyCamera freeFlyCamera;
     CinemachineBrain cinemachineBrain;
+    private bool settingsMenuOpen;
+    private int settingsClosedFrame = -1;
+    private float timeScaleBeforeSettings;
+    private bool resumeFreeFly;
+    private CursorLockMode gameplayCursorMode;
 
     private void Awake()
     {
@@ -344,14 +351,10 @@ public class GameManager : MonoBehaviour
 
     private void Update()
     {
-#if UNITY_STANDALONE && !UNITY_EDITOR
-        if (Input.GetKeyDown(KeyCode.Escape))
-        {
-            Application.Quit();
-        }
-#endif
-
 #if !UNITY_WEBGL
+        if (IsGameplayInputBlocked)
+            return;
+
         if (Input.GetKeyDown(KeyCode.H))
         {
             cinemachineBrain.enabled = !cinemachineBrain.enabled;
@@ -360,9 +363,57 @@ public class GameManager : MonoBehaviour
 #endif
     }
 
+    internal void SetSettingsMenuOpen(bool open)
+    {
+        if (settingsMenuOpen == open)
+            return;
+
+        settingsMenuOpen = open;
+        if (open)
+        {
+            timeScaleBeforeSettings = Time.timeScale;
+            Time.timeScale = 0f;
+            resumeFreeFly = freeFlyCamera && freeFlyCamera.enabled;
+            if (resumeFreeFly)
+                freeFlyCamera.enabled = false;
+        }
+        else
+        {
+            Time.timeScale = timeScaleBeforeSettings;
+            settingsClosedFrame = Time.frameCount;
+            if (resumeFreeFly && freeFlyCamera)
+                freeFlyCamera.enabled = true;
+        }
+
+        ApplyGameCursor();
+    }
+
+    private void OnDestroy()
+    {
+        if (settingsMenuOpen)
+            Time.timeScale = timeScaleBeforeSettings;
+    }
+
     public static void SetCursorVisible(bool visible)
     {
-        Cursor.lockState = visible ? CursorLockMode.None : CursorLockMode.Locked;
+        CursorLockMode mode = visible ? CursorLockMode.None : CursorLockMode.Locked;
+        if (Single)
+        {
+            Single.gameplayCursorMode = mode;
+            Single.ApplyGameCursor();
+        }
+        else
+        {
+            Cursor.lockState = mode;
+            Cursor.visible = visible;
+        }
+    }
+
+    private void ApplyGameCursor()
+    {
+        CursorLockMode mode = settingsMenuOpen ? CursorLockMode.None : gameplayCursorMode;
+        Cursor.lockState = mode;
+        Cursor.visible = mode != CursorLockMode.Locked;
     }
 }
 

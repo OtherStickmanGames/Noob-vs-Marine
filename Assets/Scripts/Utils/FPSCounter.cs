@@ -1,39 +1,50 @@
-using System;
-using UnityEngine;
-using UnityEngine.UI;
 using TMPro;
+using UnityEngine;
 
+[RequireComponent(typeof(TextMeshProUGUI))]
+public class FPSCounter : MonoBehaviour
+{
+    private const float SampleInterval = 0.5f;
 
-    [RequireComponent(typeof (TextMeshProUGUI))]
-    public class FPSCounter : MonoBehaviour
+    [SerializeField] private string displayFormat = "{0} FPS";
+
+    private TextMeshProUGUI label;
+    private string initialText;
+    private float sampleDuration;
+    private int frameCount;
+    private int? currentFps;
+
+    public int FPS => currentFps.GetValueOrDefault();
+
+    private void Awake()
     {
-        const float fpsMeasurePeriod = 0.5f;
-        private int m_FpsAccumulator = 0;
-        private float m_FpsNextPeriod = 0;
-        private int m_CurrentFps;
-        const string display = "{0} FPS";
-        private TextMeshProUGUI m_Text;
-
-        public int FPS => m_CurrentFps;
-
-        private void Start()
-        {
-            m_FpsNextPeriod = Time.realtimeSinceStartup + fpsMeasurePeriod;
-            m_Text = GetComponent<TextMeshProUGUI>();
-        }
-
-
-        private void Update()
-        {
-            // measure average frames per second
-            m_FpsAccumulator++;
-            if (Time.realtimeSinceStartup > m_FpsNextPeriod)
-            {
-                m_CurrentFps = (int) (m_FpsAccumulator/fpsMeasurePeriod);
-                m_FpsAccumulator = 0;
-                m_FpsNextPeriod += fpsMeasurePeriod;
-                m_Text.text = string.Format(display, m_CurrentFps);
-            }
-        }
+        label = GetComponent<TextMeshProUGUI>();
+        initialText = label.text;
     }
 
+    private void OnEnable()
+    {
+        sampleDuration = 0f;
+        frameCount = 0;
+        currentFps = null;
+        label.SetText(initialText);
+    }
+
+    private void Update()
+    {
+        sampleDuration += Time.unscaledDeltaTime;
+        frameCount++;
+        if (sampleDuration < SampleInterval)
+            return;
+
+        int fps = Mathf.RoundToInt(frameCount / sampleDuration);
+        sampleDuration = 0f;
+        frameCount = 0;
+
+        if (fps == currentFps)
+            return;
+
+        currentFps = fps;
+        label.SetText(displayFormat, fps);
+    }
+}

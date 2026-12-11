@@ -118,6 +118,9 @@ public class Character : MonoBehaviour
     float deltaTime;
     public void Update()
     {
+        if (GameManager.IsGameplayInputBlocked)
+            return;
+
         deltaTime = Time.deltaTime;
         fireRate += deltaTime;
         collisionTimer += deltaTime;

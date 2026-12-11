@@ -158,14 +158,17 @@ public class Pathfinder : MonoBehaviour
     bool IsEmptyBlock(Vector3 globalPos)
     {
         var chunck = WorldGeneratorInit.Inst.GetChunck(globalPos);
-        if (!chunck)
+        if (!chunck || !chunck.blocks.IsCreated)
             return true;
 
         var localblockPos = globalPos - chunck.pos;
         int xIdx = Mathf.FloorToInt(localblockPos.x);
         int yIdx = Mathf.FloorToInt(localblockPos.y);
         int zIdx = Mathf.FloorToInt(localblockPos.z);
-        return chunck.blocks[xIdx, yIdx, zIdx] == 0;
+        if (xIdx < 0 || xIdx >= chunck.size || yIdx < 0 || yIdx >= chunck.size || zIdx < 0 || zIdx >= chunck.size)
+            return true;
+
+        return chunck.GetBlock(xIdx, yIdx, zIdx) == 0;
     }
 
     private void OnDrawGizmos()

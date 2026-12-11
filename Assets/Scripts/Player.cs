@@ -50,6 +50,9 @@ public class Player : MonoBehaviour
 
     private void Update()
     {
+        if (GameManager.IsGameplayInputBlocked)
+            return;
+
         if (Input.GetKeyDown(KeyCode.B))
         {
             PhysicsExplosioner.Boom(pelvisBone.position, 5);

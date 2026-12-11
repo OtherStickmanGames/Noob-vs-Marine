@@ -94,8 +94,8 @@ public class Grenka : MonoBehaviour
         {
             var blockID = destroyedBlocks[Random.Range(0, destroyedBlocks.Count)].ID;
             var dropedBlock = new GameObject($"Droped Block - {blockID}");
-            dropedBlock.AddComponent<MeshRenderer>().material = WorldGeneratorInit.Inst.mat;
-            dropedBlock.AddComponent<MeshFilter>().mesh = blockGenerator.GenerateMesh(blockID);
+            dropedBlock.AddComponent<MeshRenderer>().sharedMaterial = WorldGeneratorInit.Inst.mat;
+            dropedBlock.AddComponent<MeshFilter>().sharedMesh = blockGenerator.GetSharedCenteredMesh(blockID);
             dropedBlock.layer = 10;
             dropedBlock.transform.SetParent(WorldGeneratorInit.Inst.transform);
 

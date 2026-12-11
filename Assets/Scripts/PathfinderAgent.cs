@@ -2,6 +2,7 @@ using System.Linq;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Events;
 using UnityEngine.Scripting;
 using System;
 using Random = UnityEngine.Random;
@@ -40,6 +41,7 @@ public class PathfinderAgent : MonoBehaviour
     float pathfindDelay;
     bool playerHunter;
     bool pathfindingStarted;
+    private UnityEvent playerAnnigedEvent;
 
 
     private void Start()
@@ -58,14 +60,15 @@ public class PathfinderAgent : MonoBehaviour
             if (Random.Range(0, 100) < 30)
             {
                 playerHunter = true;
-                GameManager.Single.onPlayerAnniged.AddListener(Player_Anniged);
+                playerAnnigedEvent = GameManager.Single.onPlayerAnniged;
+                playerAnnigedEvent?.AddListener(Player_Anniged);
             }
         }
     }
 
     private void OnDestroy()
     {
-        GameManager.Single.onPlayerAnniged.RemoveListener(Player_Anniged);
+        playerAnnigedEvent?.RemoveListener(Player_Anniged);
     }
 
     private void Player_Anniged()

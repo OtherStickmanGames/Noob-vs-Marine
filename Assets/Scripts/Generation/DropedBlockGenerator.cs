@@ -1,17 +1,38 @@
-using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
-public class DropedBlockGenerator 
+public class DropedBlockGenerator
 {
-    public const float TextureOffset = 1f / 16f;
     readonly Dictionary<BlockSide, List<Vector3>> blockVerticesSet;
     readonly Dictionary<BlockSide, List<int>> blockTrianglesSet;
 
-    readonly List<Vector3> vertices = new List<Vector3>();
-    readonly List<int> triangulos = new List<int>();
-    readonly List<Vector2> uvs = new List<Vector2>();
+    readonly List<Vector3> vertices = new List<Vector3>(24);
+    readonly List<Vector3> normals = new List<Vector3>(24);
+    readonly List<int> triangulos = new List<int>(36);
+    readonly List<Vector2> uvs = new List<Vector2>(24);
+    readonly List<Vector2> uvTiles = new List<Vector2>(24);
+    readonly List<Color32> colors = new List<Color32>(24);
 
+    static readonly Dictionary<byte, Mesh> CachedCenteredMeshes = new Dictionary<byte, Mesh>();
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetCache()
+    {
+        CachedCenteredMeshes.Clear();
+    }
+
+    public static void ClearMeshCache()
+    {
+        foreach (var kv in CachedCenteredMeshes)
+        {
+            if (kv.Value != null)
+            {
+                if (Application.isPlaying) Object.Destroy(kv.Value);
+                else Object.DestroyImmediate(kv.Value);
+            }
+        }
+        CachedCenteredMeshes.Clear();
+    }
 
     public DropedBlockGenerator()
     {
@@ -20,217 +41,197 @@ public class DropedBlockGenerator
 
         DictionaryInits();
         InitTriangulos();
+    }
 
+    /// <summary>
+    /// Returns a cached centered debris cube mesh for the given block ID so grenade explosions do not leak GPU meshes.
+    /// </summary>
+    public Mesh GetSharedCenteredMesh(byte blockID)
+    {
+        if (CachedCenteredMeshes.TryGetValue(blockID, out Mesh cached) && cached != null)
+            return cached;
+
+        Mesh mesh = GenerateMesh(blockID);
+        CachedCenteredMeshes[blockID] = mesh;
+        return mesh;
     }
 
     internal Mesh GenerateMesh(byte blockID)
     {
-        Mesh mesh = new Mesh();
-        mesh.Clear();
-
-        triangulos.Clear();
-        vertices.Clear();
-        uvs.Clear();
-
-        BlockUVS b = BlockUVS.GetBlock(blockID);
-
-        CreateBlockSide(BlockSide.Front, 0.5f, -0.5f, -0.5f, b);
-        CreateBlockSide(BlockSide.Back, 0.5f, -0.5f, -0.5f, b);
-        CreateBlockSide(BlockSide.Right, 0.5f, -0.5f, -0.5f, b);
-        CreateBlockSide(BlockSide.Left, 0.5f, -0.5f, -0.5f, b);
-        CreateBlockSide(BlockSide.Top, 0.5f, -0.5f, -0.5f, b);
-        CreateBlockSide(BlockSide.Bottom, 0.5f, -0.5f, -0.5f, b);
-
-        mesh.vertices = vertices.ToArray();
-        mesh.triangles = triangulos.ToArray();
-        mesh.uv = uvs.ToArray();
-
-        mesh.RecalculateBounds();
-        mesh.RecalculateNormals();
-        mesh.RecalculateTangents();
-        mesh.OptimizeReorderVertexBuffer();
-        mesh.Optimize();
-
-        return mesh;
+        return BuildCubeMesh(blockID, 0.5f, -0.5f, -0.5f);
     }
 
     internal Mesh GenerateMeshBlock(byte blockID)
     {
-        Mesh mesh = new Mesh();
-        mesh.Clear();
+        return BuildCubeMesh(blockID, 0f, 0f, 0f);
+    }
+
+    Mesh BuildCubeMesh(byte blockID, float offsetX, float offsetY, float offsetZ)
+    {
+        Mesh mesh = new Mesh { name = $"Block_{blockID}" };
 
         triangulos.Clear();
         vertices.Clear();
+        normals.Clear();
         uvs.Clear();
+        uvTiles.Clear();
+        colors.Clear();
 
         BlockUVS b = BlockUVS.GetBlock(blockID);
 
-        CreateBlockSide(BlockSide.Front, 0, 0, 0, b);
-        CreateBlockSide(BlockSide.Back, 0, 0, 0, b);
-        CreateBlockSide(BlockSide.Right, 0, 0, 0, b);
-        CreateBlockSide(BlockSide.Left, 0, 0, 0, b);
-        CreateBlockSide(BlockSide.Top, 0, 0, 0, b);
-        CreateBlockSide(BlockSide.Bottom, 0, 0, 0, b);
+        CreateBlockSide(BlockSide.Front, offsetX, offsetY, offsetZ, b);
+        CreateBlockSide(BlockSide.Back, offsetX, offsetY, offsetZ, b);
+        CreateBlockSide(BlockSide.Right, offsetX, offsetY, offsetZ, b);
+        CreateBlockSide(BlockSide.Left, offsetX, offsetY, offsetZ, b);
+        CreateBlockSide(BlockSide.Top, offsetX, offsetY, offsetZ, b);
+        CreateBlockSide(BlockSide.Bottom, offsetX, offsetY, offsetZ, b);
 
-        mesh.vertices = vertices.ToArray();
-        mesh.triangles = triangulos.ToArray();
-        mesh.uv = uvs.ToArray();
-
-        mesh.RecalculateBounds();
-        mesh.RecalculateNormals();
-        mesh.RecalculateTangents();
-        mesh.OptimizeReorderVertexBuffer();
-        mesh.Optimize();
-
+        mesh.SetVertices(vertices);
+        mesh.SetNormals(normals);
+        mesh.SetUVs(0, uvs);
+        mesh.SetUVs(3, uvTiles);
+        mesh.SetColors(colors);
+        mesh.SetTriangles(triangulos, 0, true);
         return mesh;
     }
-
 
     void CreateBlockSide(BlockSide side, float x, float y, float z, BlockUVS b)
     {
         List<Vector3> vrtx = blockVerticesSet[side];
         List<int> trngls = blockTrianglesSet[side];
-        int offset = 1;
+        int vStart = vertices.Count;
 
-        triangulos.Add(trngls[0] - offset + vertices.Count);
-        triangulos.Add(trngls[1] - offset + vertices.Count);
-        triangulos.Add(trngls[2] - offset + vertices.Count);
+        for (int i = 0; i < 6; i++)
+            triangulos.Add(trngls[i] - 1 + vStart);
 
-        triangulos.Add(trngls[3] - offset + vertices.Count);
-        triangulos.Add(trngls[4] - offset + vertices.Count);
-        triangulos.Add(trngls[5] - offset + vertices.Count);
+        for (int i = 0; i < 4; i++)
+            vertices.Add(new Vector3(x + vrtx[i].x, y + vrtx[i].y, z + vrtx[i].z));
 
-        vertices.Add(new Vector3(x + vrtx[0].x, y + vrtx[0].y, z + vrtx[0].z)); // 1
-        vertices.Add(new Vector3(x + vrtx[1].x, y + vrtx[1].y, z + vrtx[1].z)); // 2
-        vertices.Add(new Vector3(x + vrtx[2].x, y + vrtx[2].y, z + vrtx[2].z)); // 3
-        vertices.Add(new Vector3(x + vrtx[3].x, y + vrtx[3].y, z + vrtx[3].z)); // 4
+        Vector3 normal;
+        byte shade;
+        switch (side)
+        {
+            case BlockSide.Front:
+                normal = Vector3.forward;
+                shade = 224;
+                break;
+            case BlockSide.Back:
+                normal = Vector3.back;
+                shade = 224;
+                break;
+            case BlockSide.Right:
+                normal = Vector3.right;
+                shade = 240;
+                break;
+            case BlockSide.Left:
+                normal = Vector3.left;
+                shade = 240;
+                break;
+            case BlockSide.Top:
+                normal = Vector3.up;
+                shade = 255;
+                break;
+            default:
+                normal = Vector3.down;
+                shade = 184;
+                break;
+        }
+
+        Color32 faceColor = new Color32(shade, shade, shade, 255);
+        for (int i = 0; i < 4; i++)
+        {
+            normals.Add(normal);
+            colors.Add(faceColor);
+        }
 
         AddUVS(side, b);
     }
 
     void AddUVS(BlockSide side, BlockUVS b)
     {
+        int texX;
+        int texY;
         switch (side)
         {
-            case BlockSide.Front:
-                uvs.Add(new Vector2(TextureOffset * b.TextureXSide, TextureOffset * b.TextureYSide));
-                uvs.Add(new Vector2((TextureOffset * b.TextureXSide) + TextureOffset, TextureOffset * b.TextureYSide));
-                uvs.Add(new Vector2((TextureOffset * b.TextureXSide) + TextureOffset, (TextureOffset * b.TextureYSide) + TextureOffset));
-                uvs.Add(new Vector2(TextureOffset * b.TextureXSide, (TextureOffset * b.TextureYSide) + TextureOffset));
-                break;
-            case BlockSide.Back:
-                uvs.Add(new Vector2(TextureOffset * b.TextureXSide, TextureOffset * b.TextureYSide));
-                uvs.Add(new Vector2((TextureOffset * b.TextureXSide) + TextureOffset, TextureOffset * b.TextureYSide));
-                uvs.Add(new Vector2((TextureOffset * b.TextureXSide) + TextureOffset, (TextureOffset * b.TextureYSide) + TextureOffset));
-                uvs.Add(new Vector2(TextureOffset * b.TextureXSide, (TextureOffset * b.TextureYSide) + TextureOffset));
-                break;
-            case BlockSide.Right:
-                uvs.Add(new Vector2(TextureOffset * b.TextureXSide, TextureOffset * b.TextureYSide));
-                uvs.Add(new Vector2((TextureOffset * b.TextureXSide) + TextureOffset, TextureOffset * b.TextureYSide));
-                uvs.Add(new Vector2((TextureOffset * b.TextureXSide) + TextureOffset, (TextureOffset * b.TextureYSide) + TextureOffset));
-                uvs.Add(new Vector2(TextureOffset * b.TextureXSide, (TextureOffset * b.TextureYSide) + TextureOffset));
-
-                break;
-            case BlockSide.Left:
-                uvs.Add(new Vector2(TextureOffset * b.TextureXSide, TextureOffset * b.TextureYSide));
-                uvs.Add(new Vector2((TextureOffset * b.TextureXSide) + TextureOffset, TextureOffset * b.TextureYSide));
-                uvs.Add(new Vector2((TextureOffset * b.TextureXSide) + TextureOffset, (TextureOffset * b.TextureYSide) + TextureOffset));
-                uvs.Add(new Vector2(TextureOffset * b.TextureXSide, (TextureOffset * b.TextureYSide) + TextureOffset));
-
-                break;
             case BlockSide.Top:
-                uvs.Add(new Vector2(TextureOffset * b.TextureX, TextureOffset * b.TextureY));
-                uvs.Add(new Vector2((TextureOffset * b.TextureX) + TextureOffset, TextureOffset * b.TextureY));
-                uvs.Add(new Vector2((TextureOffset * b.TextureX) + TextureOffset, (TextureOffset * b.TextureY) + TextureOffset));
-                uvs.Add(new Vector2(TextureOffset * b.TextureX, (TextureOffset * b.TextureY) + TextureOffset));
-
+                texX = b.TextureX;
+                texY = b.TextureY;
                 break;
             case BlockSide.Bottom:
-                uvs.Add(new Vector2(TextureOffset * b.TextureXBottom, TextureOffset * b.TextureYBottom));
-                uvs.Add(new Vector2((TextureOffset * b.TextureXBottom) + TextureOffset, TextureOffset * b.TextureYBottom));
-                uvs.Add(new Vector2((TextureOffset * b.TextureXBottom) + TextureOffset, (TextureOffset * b.TextureYBottom) + TextureOffset));
-                uvs.Add(new Vector2(TextureOffset * b.TextureXBottom, (TextureOffset * b.TextureYBottom) + TextureOffset));
-
+                texX = b.TextureXBottom;
+                texY = b.TextureYBottom;
                 break;
-
+            default:
+                texX = b.TextureXSide;
+                texY = b.TextureYSide;
+                break;
         }
 
+        uvs.Add(new Vector2(0f, 0f));
+        uvs.Add(new Vector2(1f, 0f));
+        uvs.Add(new Vector2(1f, 1f));
+        uvs.Add(new Vector2(0f, 1f));
+
+        var tile = new Vector2(texX, texY);
+        uvTiles.Add(tile);
+        uvTiles.Add(tile);
+        uvTiles.Add(tile);
+        uvTiles.Add(tile);
     }
 
     void DictionaryInits()
     {
-        List<Vector3> verticesFront = new List<Vector3>
-            {
-                new Vector3( 0, 0, 1 ),
-                new Vector3(-1, 0, 1 ),
-                new Vector3(-1, 1, 1 ),
-                new Vector3( 0, 1, 1 ),
-            };
-        List<Vector3> verticesBack = new List<Vector3>
-            {
-                new Vector3( 0, 0, 0 ),
-                new Vector3(-1, 0, 0 ),
-                new Vector3(-1, 1, 0 ),
-                new Vector3( 0, 1, 0 ),
-            };
-        List<Vector3> verticesRight = new List<Vector3>
-            {
-                new Vector3( 0, 0, 0 ),
-                new Vector3( 0, 0, 1 ),
-                new Vector3( 0, 1, 1 ),
-                new Vector3( 0, 1, 0 ),
-            };
-        List<Vector3> verticesLeft = new List<Vector3>
-            {
-                new Vector3(-1, 0, 0 ),
-                new Vector3(-1, 0, 1 ),
-                new Vector3(-1, 1, 1 ),
-                new Vector3(-1, 1, 0 ),
-            };
-        List<Vector3> verticesTop = new List<Vector3>
-            {
-                new Vector3( 0, 1, 0 ),
-                new Vector3(-1, 1, 0 ),
-                new Vector3(-1, 1, 1 ),
-                new Vector3( 0, 1, 1 ),
-            };
-        List<Vector3> verticesBottom = new List<Vector3>
-            {
-                new Vector3( 0, 0, 0 ),
-                new Vector3(-1, 0, 0 ),
-                new Vector3(-1, 0, 1 ),
-                new Vector3( 0, 0, 1 ),
-            };
-
-        blockVerticesSet.Add(BlockSide.Front, null);
-        blockVerticesSet.Add(BlockSide.Back, null);
-        blockVerticesSet.Add(BlockSide.Right, null);
-        blockVerticesSet.Add(BlockSide.Left, null);
-        blockVerticesSet.Add(BlockSide.Top, null);
-        blockVerticesSet.Add(BlockSide.Bottom, null);
-
-        blockVerticesSet[BlockSide.Front] = verticesFront;//.ToNativeArray(Allocator.Persistent);
-        blockVerticesSet[BlockSide.Back] = verticesBack;//.ToNativeArray(Allocator.Persistent);
-        blockVerticesSet[BlockSide.Right] = verticesRight;//.ToNativeArray(Allocator.Persistent);
-        blockVerticesSet[BlockSide.Left] = verticesLeft;//.ToNativeArray(Allocator.Persistent);
-        blockVerticesSet[BlockSide.Top] = verticesTop;//.ToNativeArray(Allocator.Persistent);
-        blockVerticesSet[BlockSide.Bottom] = verticesBottom;
+        blockVerticesSet[BlockSide.Front] = new List<Vector3>
+        {
+            new Vector3(0, 0, 1),
+            new Vector3(-1, 0, 1),
+            new Vector3(-1, 1, 1),
+            new Vector3(0, 1, 1),
+        };
+        blockVerticesSet[BlockSide.Back] = new List<Vector3>
+        {
+            new Vector3(0, 0, 0),
+            new Vector3(-1, 0, 0),
+            new Vector3(-1, 1, 0),
+            new Vector3(0, 1, 0),
+        };
+        blockVerticesSet[BlockSide.Right] = new List<Vector3>
+        {
+            new Vector3(0, 0, 0),
+            new Vector3(0, 0, 1),
+            new Vector3(0, 1, 1),
+            new Vector3(0, 1, 0),
+        };
+        blockVerticesSet[BlockSide.Left] = new List<Vector3>
+        {
+            new Vector3(-1, 0, 0),
+            new Vector3(-1, 0, 1),
+            new Vector3(-1, 1, 1),
+            new Vector3(-1, 1, 0),
+        };
+        blockVerticesSet[BlockSide.Top] = new List<Vector3>
+        {
+            new Vector3(0, 1, 0),
+            new Vector3(-1, 1, 0),
+            new Vector3(-1, 1, 1),
+            new Vector3(0, 1, 1),
+        };
+        blockVerticesSet[BlockSide.Bottom] = new List<Vector3>
+        {
+            new Vector3(0, 0, 0),
+            new Vector3(-1, 0, 0),
+            new Vector3(-1, 0, 1),
+            new Vector3(0, 0, 1),
+        };
     }
 
     void InitTriangulos()
     {
-        List<int> trianglesFront = new List<int> { 3, 2, 1, 4, 3, 1 };
-        List<int> trianglesBack = new List<int> { 1, 2, 3, 1, 3, 4 };
-        List<int> trianglesRight = new List<int> { 1, 3, 2, 4, 3, 1 };
-        List<int> trianglesLeft = new List<int> { 2, 3, 1, 1, 3, 4 };
-        List<int> trianglesTop = new List<int> { 1, 2, 3, 1, 3, 4 };
-        List<int> trianglesBottom = new List<int> { 3, 2, 1, 4, 3, 1 };
-
-        blockTrianglesSet.Add(BlockSide.Front, trianglesFront);
-        blockTrianglesSet.Add(BlockSide.Back, trianglesBack);
-        blockTrianglesSet.Add(BlockSide.Right, trianglesRight);
-        blockTrianglesSet.Add(BlockSide.Left, trianglesLeft);
-        blockTrianglesSet.Add(BlockSide.Top, trianglesTop);
-        blockTrianglesSet.Add(BlockSide.Bottom, trianglesBottom);
+        blockTrianglesSet[BlockSide.Front] = new List<int> { 3, 2, 1, 4, 3, 1 };
+        blockTrianglesSet[BlockSide.Back] = new List<int> { 1, 2, 3, 1, 3, 4 };
+        blockTrianglesSet[BlockSide.Right] = new List<int> { 1, 3, 2, 4, 3, 1 };
+        blockTrianglesSet[BlockSide.Left] = new List<int> { 2, 3, 1, 1, 3, 4 };
+        blockTrianglesSet[BlockSide.Top] = new List<int> { 1, 2, 3, 1, 3, 4 };
+        blockTrianglesSet[BlockSide.Bottom] = new List<int> { 3, 2, 1, 4, 3, 1 };
     }
 }

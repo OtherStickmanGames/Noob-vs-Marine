@@ -24,7 +24,7 @@ public class ChoosePlatform : MonoBehaviour
 
     private void OnMouseDown()
     {
-        if (GameManager.Single.GameComplete)
+        if (GameManager.Single.GameComplete || GameManager.IsGameplayInputBlocked)
             return;
 
         onClick?.Invoke(this);

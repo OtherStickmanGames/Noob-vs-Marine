@@ -161,7 +161,7 @@ namespace StarterAssets
 
         private void Update()
         {
-            if (character.IsStun)
+            if (character.IsStun || GameManager.IsGameplayInputBlocked)
                 return;
 
             TryGetComponent(out _animator);
@@ -179,6 +179,9 @@ namespace StarterAssets
 
         private void LateUpdate()
         {
+            if (GameManager.IsGameplayInputBlocked)
+                return;
+
             CameraRotation();
         }
 
