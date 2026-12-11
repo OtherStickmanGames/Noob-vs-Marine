@@ -32,6 +32,7 @@ public sealed class GameSettingsMenu : MonoBehaviour
             return;
         }
 
+        BuildEffectRows();
         bool showFps = PlayerPrefs.GetInt(ShowFpsKey, 1) != 0;
         fpsToggle.SetIsOnWithoutNotify(showFps);
         ApplyFps(showFps);
@@ -102,6 +103,76 @@ public sealed class GameSettingsMenu : MonoBehaviour
         previousSelection = null;
     }
 
+    static readonly string[] Levels = { "Авто", "Низкое", "Среднее", "Высокое" };
+    Toggle shakeRow, qualityRow;
+    TMP_Text qualityValue;
+
+    void BuildEffectRows()
+    {
+        if (shakeRow) return;
+        ShotFeedback.ReadSettings();
+        var card = fpsToggle.transform.parent;
+        var frame = card.parent.GetComponent<LayoutElement>();
+        frame.preferredHeight = 420;
+        ((RectTransform)frame.transform.parent).SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 420);
+
+        shakeRow = Row("Shake", "Тряска камеры", -220);
+        shakeRow.SetIsOnWithoutNotify(ShotFeedback.Shake);
+        SetShake(ShotFeedback.Shake, false);
+        shakeRow.onValueChanged.AddListener(on => SetShake(on, true));
+
+        qualityRow = Row("Effects", "Эффекты", -294);
+        qualityRow.transform.Find("Track").gameObject.SetActive(false);
+        qualityValue = qualityRow.transform.Find("State").GetComponent<TMP_Text>();
+        qualityValue.rectTransform.anchoredPosition = new Vector2(-102, 0);
+        qualityValue.rectTransform.sizeDelta = new Vector2(196, 38);
+        qualityValue.color = fpsOnColor;
+        qualityValue.alignment = TextAlignmentOptions.Center;
+        ShowQuality();
+        qualityRow.onValueChanged.AddListener(_ =>
+        {
+            Save(ShotFeedback.QualityKey, (ShotFeedback.Quality + 1) % Levels.Length);
+            ShowQuality();
+        });
+
+        Link(fpsToggle, null, shakeRow);
+        Link(shakeRow, fpsToggle, qualityRow);
+        Link(qualityRow, shakeRow, closeButton);
+        Link(closeButton, qualityRow, null);
+    }
+
+    void ShowQuality() => qualityValue.SetText("<  " + Levels[ShotFeedback.Quality] + "  >");
+
+    Toggle Row(string rowName, string label, float y)
+    {
+        var row = Instantiate(fpsToggle, fpsToggle.transform.parent);
+        row.name = rowName;
+        ((RectTransform)row.transform).anchoredPosition = new Vector2(0, y);
+        row.transform.Find("Label").GetComponent<TMP_Text>().SetText(label);
+        return row;
+    }
+
+    static void Link(Selectable item, Selectable up, Selectable down)
+    {
+        item.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnUp = up, selectOnDown = down };
+    }
+
+    static void Save(string key, int value)
+    {
+        PlayerPrefs.SetInt(key, value);
+        PlayerPrefs.Save();
+        ShotFeedback.ReadSettings();
+    }
+
+    void SetShake(bool on, bool save)
+    {
+        if (save) Save(ShotFeedback.ShakeKey, on ? 1 : 0);
+        var track = shakeRow.transform.Find("Track").GetComponent<Image>();
+        var thumb = (RectTransform)track.transform.Find("Thumb");
+        var state = shakeRow.transform.Find("State").GetComponent<TMP_Text>();
+        StyleSwitch(on, track, thumb, state);
+    }
+
     private void SaveFps(bool show)
     {
         ApplyFps(show);
@@ -114,6 +185,11 @@ public sealed class GameSettingsMenu : MonoBehaviour
         if (fpsBadge)
             fpsBadge.SetActive(show);
 
+        StyleSwitch(show, fpsTrack, fpsThumb, fpsState);
+    }
+
+    void StyleSwitch(bool show, Image fpsTrack, RectTransform fpsThumb, TMP_Text fpsState)
+    {
         fpsTrack.color = show ? fpsOnColor : fpsOffColor;
         Vector2 thumbAnchor = new Vector2(show ? 1f : 0f, 0.5f);
         fpsThumb.anchorMin = thumbAnchor;

@@ -67,6 +67,7 @@ public class Grenka : MonoBehaviour
     {
         //print("Áäûù!");
         
+        ShotFeedback.Instance.Explosion(transform.position);
         var clip = booms[Random.Range(0, booms.Length)];
         var boom = Pool.GetBoomSound(transform.position);
         boom.clip = clip;

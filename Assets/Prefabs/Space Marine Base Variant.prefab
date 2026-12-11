@@ -11713,7 +11713,7 @@ MonoBehaviour:
   - {fileID: 1216621948}
   - {fileID: 1302382062}
   disableBoneRender: 0
-  projectileSpeed: 188
+  projectileSpeed: 376
   healthComponent: {fileID: 0}
   grenkaThrowing: 0
   characterController: {fileID: 0}

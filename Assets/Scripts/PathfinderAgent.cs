@@ -9,6 +9,7 @@ using Random = UnityEngine.Random;
 
 public class PathfinderAgent : MonoBehaviour
 {
+    RaycastHit[] allyHits = new RaycastHit[16];
     public GameObject hip;
     public float rayLength = 10;
     public Vector3 rayOffset;
@@ -379,14 +380,19 @@ public class PathfinderAgent : MonoBehaviour
     {
         checkTimer += Time.deltaTime;
 
-        if (checkShotThroughAllyRoutine == null && !hasPoint && checkTimer > timerShotThroughAllyThresold && character.shotHits != null)
+        if (checkShotThroughAllyRoutine == null && !hasPoint && checkTimer > timerShotThroughAllyThresold && character.ShotHitCount > 0)
         {
             checkShotThroughAllyRoutine = StartCoroutine(Async());
 
             IEnumerator Async()
             {
-                foreach (var hit in character.shotHits)
+                // New shots reuse the ray buffer while this coroutine yields.
+                int count = character.ShotHitCount;
+                if (allyHits.Length < count) System.Array.Resize(ref allyHits, character.shotHits.Length);
+                System.Array.Copy(character.shotHits, allyHits, count);
+                for (int i = 0; i < count; ++i)
                 {
+                    var hit = allyHits[i];
                     if (hit.transform)
                     {
                         var hited = hit.transform.GetComponent<Character>();

@@ -49,6 +49,7 @@ public class UI : MonoBehaviour
 
     private void Start()
     {
+        ShotFeedback.Instance.Attach(aim.gameObject.AddComponent<ShotHud>());
         chooseTeamView.SetActive(true);
         teamProgress.SetActive(false);
         completeGameView.SetActive(false);

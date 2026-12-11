@@ -26,9 +26,22 @@ public class Pool : MonoBehaviour
         boomSoundPool = new ObjectPool<AudioSource>(boomSoundPrefab, 30, transform);
         grenkaLandedSoundPool = new ObjectPool<AudioSource>(grenkaLandedPrefab, 10, transform);
         soundsPool = new ObjectPool<AudioSource>(soundPrefab, 30, transform);
-        hitStoneEffectsPool = new ObjectPool<ParticleSystem>(hitStoneEffectPrefab, 300, transform);
+        hitStoneEffectsPool = new ObjectPool<ParticleSystem>(hitStoneEffectPrefab, 60, transform);
         explossionEffectsPool = new ObjectPool<ParticleSystem>(explosionPrefab, 15, transform);
     }
+
+    static ObjectPool<Projectile> shots;
+    public static void WarmShots(Projectile prefab)
+    {
+        shots ??= new ObjectPool<Projectile>(prefab, 48, ShotFeedback.Instance.transform);
+    }
+
+    public static Projectile GetShot(Vector3 pos)
+    {
+        return shots.Get(pos);
+    }
+
+    void Awake() => shots = null;
 
     static int boomAudioProirity;
     public static AudioSource GetBoomSound(Vector3 pos)

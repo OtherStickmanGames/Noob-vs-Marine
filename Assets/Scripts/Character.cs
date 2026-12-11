@@ -42,7 +42,8 @@ public class Character : MonoBehaviour
     Animator animator;
     LTDescr shotTween;
 
-    public RaycastHit[] shotHits;
+    [NonSerialized] public RaycastHit[] shotHits;
+    public int ShotHitCount { get; private set; }
     public Ray shotRay;
     public Vector3 grenkaDir;
     public string nickname;
@@ -77,6 +78,9 @@ public class Character : MonoBehaviour
         }
         
         characterController = GetComponent<CharacterController>();
+        gameObject.AddComponent<HitFlash>();
+        shotHits = new RaycastHit[16];
+        Pool.WarmShots(projectilePrefab);
         healthComponent = GetComponent<HealthComponent>();
 
         _mainCamera = GameObject.FindGameObjectWithTag("MainCamera");
@@ -262,32 +266,32 @@ public class Character : MonoBehaviour
     // From Animation
     public void Anim_Shot()
     {
-        shotHits = Physics.RaycastAll(shotRay);
+        ShotHitCount = Physics.RaycastNonAlloc(shotRay, shotHits);
+        while (ShotHitCount == shotHits.Length && shotHits.Length < 256)
+        {
+            Array.Resize(ref shotHits, shotHits.Length * 2);
+            ShotHitCount = Physics.RaycastNonAlloc(shotRay, shotHits);
+        }
         var pPos = shotEffect[0].transform.position;
 
-        var listHits = shotHits.ToList();
-        listHits.Reverse();
-        var hit = listHits.Find(h => h.transform.gameObject != gameObject && h.transform.root != gameObject);//h.transform.GetComponent<Character>());
-        if (hit.transform)
+        // RaycastNonAlloc gives no ordering guarantee, including for child colliders.
+        float closest = float.PositiveInfinity;
+        Vector3 direction = shotRay.direction;
+        for (int i = 0; i < ShotHitCount; ++i)
         {
-            var dir = (hit.point - pPos).normalized;
-            SpawnProjectile(dir);
-            //print(hit.transform);
+            var hit = shotHits[i];
+            if (hit.distance >= closest || hit.collider.transform.IsChildOf(transform)) continue;
+            closest = hit.distance;
+            direction = (hit.point - pPos).normalized;
         }
-        else
-        {
-            SpawnProjectile(shotRay.direction);
-        }
+        SpawnProjectile(direction);
 
-        
         void SpawnProjectile(Vector3 dir)
         {
-            var p = Instantiate(projectilePrefab, pPos, Quaternion.identity);
+            var p = Pool.GetShot(pPos);
             p.transform.up = dir;
             p.speed = projectileSpeed;
             p.Init(dir, this);
-
-            shotEffect.ToList().ForEach(e => e.Play());
             onShot?.Invoke();
         }
     }

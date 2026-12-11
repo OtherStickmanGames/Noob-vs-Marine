@@ -66,6 +66,7 @@ public class GameManager : MonoBehaviour
         LeanTween.init(800);
 
         Single = this;
+        gameObject.AddComponent<ShotFeedback>();
 
         MainCamera = Camera.main;
 

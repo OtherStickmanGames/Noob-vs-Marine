@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -7,106 +6,102 @@ public class Projectile : MonoBehaviour
     public int damage = 1;
     public int destructionRadius = 3;
     public float speed = 50;
+    public bool Mine { get; private set; }
+    public Character.Team Team { get; private set; }
+    public Vector3 Origin { get; private set; }
+    public Vector3 Direction { get; private set; }
+    public float SmokeSeed { get; private set; }
 
-    Transform characterTransform;
     Character owner;
-    RaycastHit raycastHit;
-    Vector3 dir;
-    Vector3 raycastDir;
-    Vector3 previousPos;
-
-    float characterSpeed;
+    Vector3 previous;
     float lifetime;
-    int raycastHitCount;
-    int i;
-
-    static RaycastHit[] hits = new RaycastHit[5];
-
+    static readonly RaycastHit[] Hits = new RaycastHit[32];
+    static readonly List<DestructedBlockData> Blocks = new List<DestructedBlockData>(32);
 
     public void Init(Vector3 dir, Character player)
     {
+        lifetime = 0;
+        SmokeSeed = Mathf.Repeat(Time.time * 7.31f + (GetInstanceID() & 255) * .618034f, 1f);
         owner = player;
-        this.dir = dir;
-        characterTransform = player.transform;
-        characterSpeed = player.characterController.velocity.magnitude;
-
-        previousPos = transform.position;
-        transform.position += player.characterController.velocity * 0.05f;
+        Mine = GameManager.Single.player && GameManager.Single.player.Character == player;
+        Team = player.team;
+        Direction = dir;
+        previous = Origin = transform.position;
+        transform.position += player.characterController.velocity * .05f;
+        ShotFeedback.Instance.Launch(this);
     }
 
-    private void Update()
+    void Update()
     {
-        transform.position += speed * Time.deltaTime * dir;
+        if (Time.deltaTime <= 0) return;
         lifetime += Time.deltaTime;
-
         if (lifetime > 10)
         {
-            Destroy(gameObject);
+            Release(transform.position);
+            return;
         }
-        else
+
+        Vector3 end = transform.position + speed * Time.deltaTime * Direction;
+        Vector3 segment = end - previous;
+        int count = Physics.RaycastNonAlloc(previous, segment, Hits, segment.magnitude);
+        // A faster shot can cross multiple surfaces in one frame. Unity returns unordered hits.
+        var hits = Hits;
+        if (count == Hits.Length)
         {
-            CheckCollision();
+            hits = Physics.RaycastAll(previous, segment, segment.magnitude);
+            count = hits.Length;
         }
+        int nearest = -1;
+        for (int i = 0; i < count; ++i)
+        {
+            if (owner && hits[i].collider.transform.IsChildOf(owner.transform)) continue;
+            if (nearest < 0 || hits[i].distance < hits[nearest].distance) nearest = i;
+        }
+        if (nearest < 0)
+        {
+            transform.position = previous = end;
+            return;
+        }
+
+        var hit = hits[nearest];
+        Resolve(hit);
+        Release(hit.point);
     }
 
-    void CheckCollision()
+    void Resolve(RaycastHit hit)
     {
-        raycastDir = transform.position - previousPos;
-
-        raycastHitCount = Physics.RaycastNonAlloc(previousPos, raycastDir, hits, raycastDir.magnitude);
-        for (i = 0; i < raycastHitCount; i++)
+        var fx = ShotFeedback.Instance;
+        switch (hit.transform.gameObject.layer)
         {
-            raycastHit = hits[i];
-            
-            if (raycastHit.collider.transform == characterTransform
-             || raycastHit.collider.transform.root == characterTransform)
-                continue;
-
-            if (raycastHit.transform.gameObject.layer == 8)
-            {
-                var health = raycastHit.transform.GetComponent<HealthComponent>();
-                if (!health)
-                    health = raycastHit.transform.GetComponentInParent<HealthComponent>();
+            case 8:
+                var health = hit.transform.GetComponentInParent<HealthComponent>();
+                if (!health) return;
+                var target = health.GetComponent<Character>();
+                bool alive = health.Value > 0;
                 health.LastDamager = owner;
                 health.Value -= damage;
-
-                if (health.Value <= 0)
-                {
-                    PhysicsExplosioner.Boom(raycastHit.point, 1.1f, 380);
-                }
-            }
-
-            if (raycastHit.transform.gameObject.layer == 9)
-            {
-                WorldDestruction(raycastHit);
-                var effect = Pool.GetEffect(raycastHit.point);
-                effect.Play();
-                effect.transform.forward = raycastHit.normal;
-            }
-
-            if (raycastHit.transform.gameObject.layer == 10)
-            {
-                Grenka.debris.Remove(raycastHit.transform.gameObject);
-                var effect = Pool.GetEffect(raycastHit.point);
-                effect.Play();
-                effect.transform.forward = raycastHit.normal;
-                Destroy(raycastHit.transform.gameObject);
-            }
-
-            Destroy(gameObject);
-
-            break;
+                if (alive) fx.Impact(this, hit, 0, target, health.Value <= 0);
+                if (health.Value <= 0) PhysicsExplosioner.Boom(hit.point, 1.1f, 380);
+                break;
+            case 9:
+                Blocks.Clear();
+                if (WorldGeneratorInit.Inst)
+                    WorldGeneratorInit.Inst.DestroySphere(hit.point - hit.normal * .5f,
+                        destructionRadius, Blocks, rebuildImmediate: false);
+                fx.Impact(this, hit, Blocks.Count > 0 ? Blocks[0].ID : (byte)0, null, false);
+                break;
+            case 10:
+                Grenka.debris.Remove(hit.transform.gameObject);
+                fx.Impact(this, hit, 0, null, false);
+                Destroy(hit.transform.gameObject);
+                break;
         }
-
-        previousPos = transform.position;
     }
 
-    void WorldDestruction(RaycastHit hit)
+    void Release(Vector3 end)
     {
-        if (WorldGeneratorInit.Inst == null)
-            return;
-
-        Vector3 center = hit.point - (hit.normal * 0.5f);
-        WorldGeneratorInit.Inst.DestroySphere(center, destructionRadius, null, rebuildImmediate: false);
+        ShotFeedback.Instance.Stop(this, end);
+        owner = null;
+        gameObject.SetActive(false);
     }
 }
