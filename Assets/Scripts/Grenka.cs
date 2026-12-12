@@ -21,7 +21,22 @@ public class Grenka : MonoBehaviour
     bool wasContact;
     float lifeTime;
 
-    public static List<GameObject> debris = new List<GameObject>();
+    const int DebrisLimit = 80;
+    static readonly List<(GameObject block, byte id)> debris = new List<(GameObject, byte)>(DebrisLimit + 1);
+
+    public static bool TryRemoveDebris(GameObject block, out byte id)
+    {
+        for (int i = 0; i < debris.Count; i++)
+        {
+            if (debris[i].block != block) continue;
+            id = debris[i].id;
+            debris.RemoveAt(i);
+            return true;
+        }
+
+        id = 0;
+        return false;
+    }
 
    
     public void Init(Character character)
@@ -114,11 +129,11 @@ public class Grenka : MonoBehaviour
             dropedBlock.AddComponent<BoxCollider>();
 
 
-            debris.Add(dropedBlock);
+            debris.Add((dropedBlock, blockID));
 
-            if(debris.Count > 80)
+            if (debris.Count > DebrisLimit)
             {
-                var d = debris[0];
+                var d = debris[0].block;
                 debris.RemoveAt(0);
                 Destroy(d);
             }

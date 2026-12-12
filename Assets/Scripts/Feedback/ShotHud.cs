@@ -1,11 +1,17 @@
+using LeTai.Asset.TranslucentImage;
 using UnityEngine;
 using UnityEngine.UI;
 
+[DefaultExecutionOrder(200)] // Check the displayed aim after CinemachineBrain moves the camera.
 public sealed class ShotHud : MonoBehaviour
 {
-    readonly RectTransform[] arms = new RectTransform[4];
+    readonly Image[] arms = new Image[4];
+    readonly Color[] restColors = new Color[4];
+    readonly float[] restBlending = new float[4];
     readonly Vector2[] rest = new Vector2[4];
     readonly Image[] marker = new Image[4];
+    RaycastHit[] aimHits = new RaycastHit[16];
+    Color? aimTint;
     AudioSource audioSource;
     AudioClip hit, finish;
     float fired = -1, confirmed = -1;
@@ -15,8 +21,11 @@ public sealed class ShotHud : MonoBehaviour
     {
         for (int i = 0; i < 4; i++)
         {
-            arms[i] = (RectTransform)transform.GetChild(i);
-            rest[i] = arms[i].anchoredPosition;
+            arms[i] = transform.GetChild(i).GetComponent<Image>();
+            rest[i] = arms[i].rectTransform.anchoredPosition;
+            restColors[i] = arms[i].color;
+            if (arms[i] is TranslucentImage glass)
+                restBlending[i] = glass.spriteBlending;
             var line = new GameObject("Confirm", typeof(RectTransform), typeof(Image));
             line.transform.SetParent(transform, false);
             marker[i] = line.GetComponent<Image>();
@@ -58,6 +67,52 @@ public sealed class ShotHud : MonoBehaviour
         audioSource.PlayOneShot(kill ? finish : hit, .65f);
     }
 
+    Color? GetAimTint()
+    {
+        var game = GameManager.Single;
+        if (!game || !game.player || !game.MainCamera || GameManager.IsGameplayInputBlocked)
+            return null;
+
+        var player = game.player.Character;
+        if (!player || player.IsAnig) return null;
+
+        // Use the actual HUD center, independent of random shot spread.
+        var ray = game.MainCamera.ScreenPointToRay(transform.position);
+        float range = game.MainCamera.farClipPlane;
+        int count;
+        while ((count = Physics.RaycastNonAlloc(ray, aimHits, range,
+                   Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) == aimHits.Length)
+            System.Array.Resize(ref aimHits, aimHits.Length * 2);
+
+        // Hits are unordered. Only the player's own colliders are transparent to the check.
+        Collider nearest = null;
+        float distance = float.PositiveInfinity;
+        for (int i = 0; i < count; i++)
+        {
+            var hit = aimHits[i];
+            if (hit.distance >= distance || hit.collider.transform.IsChildOf(player.transform)) continue;
+            nearest = hit.collider;
+            distance = hit.distance;
+        }
+
+        var target = nearest ? nearest.GetComponentInParent<Character>() : null;
+        if (!target || target.IsAnig || target.team == Character.Team.None) return null;
+        return target.team == player.team ? Color.green : Color.red;
+    }
+
+    void LateUpdate()
+    {
+        var tint = GetAimTint();
+        if (tint == aimTint) return;
+        aimTint = tint;
+        for (int i = 0; i < arms.Length; i++)
+        {
+            arms[i].color = tint ?? restColors[i];
+            if (arms[i] is TranslucentImage glass)
+                glass.spriteBlending = tint.HasValue ? 1f : restBlending[i];
+        }
+    }
+
     void Update()
     {
         float kick = Mathf.Clamp01(1 - (Time.time - fired) / .16f);
@@ -66,7 +121,7 @@ public sealed class ShotHud : MonoBehaviour
         color.a = Mathf.Min(1, fade * 2);
         for (int i = 0; i < 4; i++)
         {
-            arms[i].anchoredPosition = rest[i] * (1 + .38f * kick * kick);
+            arms[i].rectTransform.anchoredPosition = rest[i] * (1 + .38f * kick * kick);
             var line = marker[i];
             line.enabled = fade > 0;
             if (fade <= 0) continue;

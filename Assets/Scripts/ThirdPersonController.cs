@@ -161,7 +161,7 @@ namespace StarterAssets
 
         private void Update()
         {
-            if (character.IsStun || GameManager.IsGameplayInputBlocked)
+            if (Time.deltaTime <= 0f || character.IsStun || GameManager.IsGameplayInputBlocked)
                 return;
 
             TryGetComponent(out _animator);

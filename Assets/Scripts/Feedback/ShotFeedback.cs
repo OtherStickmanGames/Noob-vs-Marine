@@ -15,20 +15,20 @@ public sealed class ShotFeedback : MonoBehaviour
         Shake = PlayerPrefs.GetInt(ShakeKey, 1) != 0;
     }
 
-    enum Kind { Flash, Spark, Chip, Dust, Tail, EmberTail, Smoke, ShoulderFlash }
+    enum Kind { Flash, Spark, Chip, Dust, Tail, EmberTail, Smoke, ShoulderFlash, RubbleDust }
     const float FireLength = 12f;
     const float SmokeLifetime = .20f;
     struct Particle
     {
         public Kind kind;
         public Vector3 position, velocity;
-        public Vector2 tile;
         public Color color;
         public float radius, birth, duration, smokeSeed;
         public bool mine;
     }
 
     readonly Particle[] particles = new Particle[480];
+    BlockFragments fragments;
     readonly List<Projectile> flying = new List<Projectile>(128);
     readonly System.Random random = new System.Random(737);
     int count, autoLevel = 2, stableSeconds;
@@ -38,6 +38,7 @@ public sealed class ShotFeedback : MonoBehaviour
     ShotMesh batch;
     Camera view;
     ShotImpulse impulse;
+    AudioSource fractureSound;
     ShotHud hud;
     int Level => Quality == 0 ? autoLevel : Quality;
 
@@ -46,6 +47,12 @@ public sealed class ShotFeedback : MonoBehaviour
         Instance = this;
         ReadSettings();
         batch = new ShotMesh(transform);
+        fragments = new BlockFragments();
+        fractureSound = gameObject.AddComponent<AudioSource>();
+        fractureSound.playOnAwake = false;
+        fractureSound.priority = 65;
+        fractureSound.clip = Resources.Load<AudioClip>("BlockBreak");
+        if (fractureSound.clip) fractureSound.clip.LoadAudioData();
     }
 
     void Start()
@@ -58,6 +65,8 @@ public sealed class ShotFeedback : MonoBehaviour
     {
         if (Instance == this) Instance = null;
         batch?.Dispose();
+        fragments?.Dispose();
+        if (fractureSound) Destroy(fractureSound);
         if (impulse) Destroy(impulse);
     }
 
@@ -191,7 +200,9 @@ public sealed class ShotFeedback : MonoBehaviour
         if (impulse && view) impulse.Blast(Mathf.Clamp01(1 - Vector3.Distance(p, view.transform.position) / 18));
     }
 
-    public void Impact(Projectile shot, RaycastHit hit, byte block, Character target, bool killed)
+    // null is a non-block hit. Zero is terrain where no voxel was removed.
+    public void Impact(Projectile shot, RaycastHit hit, byte? block, Character target, bool killed,
+        Transform looseBlock = null)
     {
         bool mine = shot.Mine;
         if (target && mine && target.team != shot.Team && hud) hud.Confirm(killed);
@@ -202,26 +213,34 @@ public sealed class ShotFeedback : MonoBehaviour
         bool marine = IsMarine(shot);
         Color light = marine ? Ember : Tint(shot.Team);
         Color chip = target ? Tint(target.team) : new Color(.56f,.44f,.31f);
-        Vector2 tile = -Vector2.one;
-        if (block != 0)
+        bool heavy = marine && block > 0;
+        if (block > 0)
         {
-            var uv = BlockUVS.GetBlock(block);
-            tile = hit.normal.y > .5f ? new Vector2(uv.TextureX,uv.TextureY)
-                : hit.normal.y < -.5f ? new Vector2(uv.TextureXBottom,uv.TextureYBottom)
-                : new Vector2(uv.TextureXSide,uv.TextureYSide);
-            chip = Color.white;
+            var axis = fragments.Emit(hit.point, hit.normal, shot.Direction, block.Value, heavy, looseBlock);
+            if (heavy) BreakBlock(p, hit.normal, axis, mine, detail);
         }
         Add(Kind.Flash, p, Vector3.zero, light, killed ? .95f : marine ? .72f : .52f, marine ? .072f : .095f, mine);
         if (marine)
             Add(Kind.Flash, p, hit.normal * 1.5f, HotCore, .38f, .05f, mine);
-        if (!target && detail > 1)
+        if (!target && !heavy && detail > 1)
             Add(Kind.Dust, p, hit.normal * .7f + Vector3.up * .46f,
                 new Color(.65f,.55f,.44f,.48f), .78f, .34f, mine);
-        for (int i = 0; i < detail * 2; ++i)
+        int sparks = heavy ? 5 + detail * 2 : detail * 2;
+        for (int i = 0; i < sparks; ++i)
         {
             Vector3 direction = (hit.normal * 1.2f + Scatter()).normalized;
-            Add(Kind.Chip, p, direction * Range(2,6) + Vector3.up, chip,
-                Range(.035f,.093f), Range(.22f,.46f), mine, tile);
+            if (heavy)
+            {
+                // Hot splinters race across the surface ahead of the slower chunks.
+                Vector3 tangent = Vector3.ProjectOnPlane(direction, hit.normal).normalized;
+                direction = (tangent + hit.normal * Range(.14f, .8f)).normalized;
+                Add(Kind.Spark, p, direction * Range(12, 23), i % 3 == 0 ? HotCore : Ember,
+                    Range(.019f, .046f), Range(.065f, .13f), mine);
+                continue;
+            }
+            if (!block.HasValue)
+                Add(Kind.Chip, p, direction * Range(2,6) + Vector3.up, chip,
+                    Range(.035f,.093f), Range(.22f,.46f), mine);
             if (marine)
                 Add(Kind.Spark, p, direction * Range(8,16), i % 2 == 0 ? HotCore : Ember, .048f, Range(.085f,.16f), mine);
             else if (i <= detail)
@@ -229,23 +248,52 @@ public sealed class ShotFeedback : MonoBehaviour
         }
     }
 
+    void BreakBlock(Vector3 p, Vector3 normal, Vector3 axis, bool mine, int detail)
+    {
+        if (mine && view)
+        {
+            float distance = Vector3.Distance(view.transform.position, p);
+            if (impulse) impulse.Fracture(Mathf.Clamp01(1 - distance / 32f));
+            if (fractureSound.clip)
+            {
+                fractureSound.pitch = Range(.91f, 1.08f);
+                fractureSound.volume = .82f / (1 + distance * .038f);
+                fractureSound.Play();
+            }
+        }
+
+        // Central vent and offset lobes stay behind the solid debris.
+        Add(Kind.RubbleDust, p, axis * .72f, Color.white, .98f, .36f, mine, Range(0, 1));
+        int lobes = mine ? 5 : detail + 1;
+        float angle = Range(0, 360);
+        Quaternion facing = Quaternion.FromToRotation(Vector3.forward, normal);
+        for (int i = 0; i < lobes; i++)
+        {
+            float a = (angle + i * 360f / lobes + Range(-14, 14)) * Mathf.Deg2Rad;
+            Vector3 radial = facing * new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0);
+            Add(Kind.RubbleDust, p + radial * .14f, radial * Range(.51f, 1.08f) + axis * Range(.25f, .72f),
+                Color.white, Range(.42f, .72f), Range(.22f, .39f), mine, Range(0, 1));
+        }
+    }
+
     float Range(float low, float high) => Mathf.Lerp(low, high, (float)random.NextDouble());
     Vector3 Scatter() => new Vector3(Range(-1,1), Range(-1,1), Range(-1,1));
 
-    void Add(Kind kind, Vector3 p, Vector3 velocity, Color color, float size, float life, bool mine, Vector2 tile = default, float smokeSeed = 0)
+    void Add(Kind kind, Vector3 p, Vector3 velocity, Color color, float size, float life, bool mine, float smokeSeed = 0)
     {
         int limit = Level == 1 ? 100 : Level == 2 ? 240 : particles.Length;
         if (count >= limit - (mine ? 0 : 32)) return;
         particles[count++] = new Particle { kind = kind, position = p, velocity = velocity,
-            color = color, radius = size, duration = life, birth = Time.time, tile = tile, smokeSeed = smokeSeed, mine = mine };
+            color = color, radius = size, duration = life, birth = Time.time, smokeSeed = smokeSeed, mine = mine };
     }
 
     void LateUpdate()
     {
         Adapt();
         if (!view) return;
-        if (count == 0 && flying.Count == 0 && !hadEffects) return;
-        hadEffects = count > 0 || flying.Count > 0;
+        bool active = count > 0 || flying.Count > 0 || fragments.Count > 0;
+        if (!active && !hadEffects) return;
+        hadEffects = active;
         batch.Begin(view);
         Vector3 eye = view.transform.position, forward = view.transform.forward;
         for (int i = count - 1; i >= 0; --i)
@@ -276,10 +324,15 @@ public sealed class ShotFeedback : MonoBehaviour
                 case Kind.Chip:
                     p.y -= 8 * age * age;
                     c.a = Mathf.Min(1, fade * 4);
-                    batch.Chip(p, f.radius * (1 - t*t), Quaternion.Euler(f.velocity * (16 + 89*age)), c, f.tile);
+                    batch.Chip(p, f.radius * (1 - t*t), Quaternion.Euler(f.velocity * (16 + 89*age)), c);
                     break;
                 case Kind.Flash: batch.Glow(p, f.radius * (.75f + t), c); break;
                 case Kind.Dust: batch.Glow(p, f.radius * (.35f + t), c, true); break;
+                case Kind.RubbleDust:
+                    float expansion = 1 - fade * fade * fade;
+                    p = f.position + f.velocity * expansion + Vector3.up * (.27f * t * t);
+                    batch.RubbleDust(p, f.radius * (.24f + .76f * expansion), f.smokeSeed, t);
+                    break;
                 case Kind.Spark: batch.Ribbon(p - f.velocity * .023f, p, f.radius, c); break;
                 case Kind.Tail:
                 case Kind.EmberTail:
@@ -287,6 +340,7 @@ public sealed class ShotFeedback : MonoBehaviour
                     break;
             }
         }
+        fragments.Draw(view, eye, forward);
         for (int i = 0; i < flying.Count; ++i)
         {
             var shot = flying[i];

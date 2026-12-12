@@ -131,7 +131,8 @@ public class MoveComponent : MonoBehaviour
 
     private void Update()
     {
-        if (Sleep || character.IsStun)
+        // SmoothDampAngle can write NaN to its velocity when deltaTime is zero.
+        if (Time.deltaTime <= 0f || GameManager.IsGameplayInputBlocked || Sleep || character.IsStun)
             return;
 
         JumpAndGravity();
@@ -183,17 +184,12 @@ public class MoveComponent : MonoBehaviour
         // if there is a move input rotate player when the player is moving
         if (Movenment != Vector2.zero)
         {
-            _targetRotation = Mathf.Atan2(inputDirection.x, inputDirection.z) * Mathf.Rad2Deg; 
-                            //+ _mainCamera.transform.eulerAngles.y;
-
+            _targetRotation = Mathf.Atan2(inputDirection.x, inputDirection.z) * Mathf.Rad2Deg;
+            if (!float.IsFinite(_rotationVelocity))
+                _rotationVelocity = 0f;
             float rotation = Mathf.SmoothDampAngle(transform.eulerAngles.y, _targetRotation, ref _rotationVelocity,
                 RotationSmoothTime);
-
-            // rotate to face input direction relative to camera position
-            //if (!_input.shoting)
-            {
-                transform.rotation = Quaternion.Euler(0.0f, rotation, 0.0f);
-            }
+            transform.rotation = Quaternion.Euler(0.0f, rotation, 0.0f);
         }
 
 

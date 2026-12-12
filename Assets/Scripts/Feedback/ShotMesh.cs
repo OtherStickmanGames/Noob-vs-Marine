@@ -14,7 +14,6 @@ internal sealed class ShotMesh
     readonly List<int> indices = new List<int>(12288);
     Vector3 right, up, eye, forward;
     float viewUnit;
-    Material atlasSource;
     float pixelScale;
 
     public ShotMesh(Transform owner)
@@ -60,12 +59,6 @@ internal sealed class ShotMesh
         {
             if (renderer.enabled) renderer.enabled = false;
             return;
-        }
-        var world = WorldGeneratorInit.Inst;
-        if (world && world.mat && atlasSource != world.mat)
-        {
-            atlasSource = world.mat;
-            material.SetTexture("_Atlas", atlasSource.mainTexture);
         }
         mesh.Clear();
         mesh.SetVertices(points);
@@ -265,19 +258,25 @@ internal sealed class ShotMesh
         Face(p, right * radius, up * radius, color, dust ? 2 : 1, -Vector2.one, Vector2.one);
     }
 
-    public void Chip(Vector3 p, float radius, Quaternion rotation, Color color, Vector2 tile)
+    public void RubbleDust(Vector3 p, float radius, float seed, float age)
+    {
+        float roll = seed * 6.28f + age * (seed - .5f);
+        Vector3 x = right * Mathf.Cos(roll) + up * Mathf.Sin(roll);
+        Vector3 y = Vector3.Cross(forward, x);
+        // Red selects the warm, short-lived impact lighting in the smoke atlas pass.
+        Face(p, x * radius, y * radius, new Color(0, 0, seed, .72f), 7, -Vector2.one, Vector2.one, age);
+    }
+
+    public void Chip(Vector3 p, float radius, Quaternion rotation, Color color)
     {
         Vector3 x = rotation * Vector3.right * radius;
         Vector3 y = rotation * Vector3.up * radius;
         Vector3 z = rotation * Vector3.forward * radius;
         Vector3 view = eye - p;
-        Vector2 lo = (tile + Vector2.one * .18f) / 16;
-        Vector2 hi = (tile + Vector2.one * .82f) / 16;
-        int mode = tile.x < 0 ? 3 : 4;
         // Only the three faces towards the camera are visible.
-        Face(p + x * Mathf.Sign(Vector3.Dot(view,x)), y, z, color * new Color(.67f,.67f,.67f,1), mode, lo, hi);
-        Face(p + y * Mathf.Sign(Vector3.Dot(view,y)), z, x, color, mode, lo, hi);
-        Face(p + z * Mathf.Sign(Vector3.Dot(view,z)), x, y, color * new Color(.44f,.44f,.44f,1), mode, lo, hi);
+        Face(p + x * Mathf.Sign(Vector3.Dot(view,x)), y, z, color * new Color(.67f,.67f,.67f,1), 3, default, default);
+        Face(p + y * Mathf.Sign(Vector3.Dot(view,y)), z, x, color, 3, default, default);
+        Face(p + z * Mathf.Sign(Vector3.Dot(view,z)), x, y, color * new Color(.44f,.44f,.44f,1), 3, default, default);
     }
 
     int puffBudget;

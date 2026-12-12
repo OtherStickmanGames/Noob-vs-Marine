@@ -80,7 +80,7 @@ public class Projectile : MonoBehaviour
                 bool alive = health.Value > 0;
                 health.LastDamager = owner;
                 health.Value -= damage;
-                if (alive) fx.Impact(this, hit, 0, target, health.Value <= 0);
+                if (alive) fx.Impact(this, hit, null, target, health.Value <= 0);
                 if (health.Value <= 0) PhysicsExplosioner.Boom(hit.point, 1.1f, 380);
                 break;
             case 9:
@@ -91,9 +91,10 @@ public class Projectile : MonoBehaviour
                 fx.Impact(this, hit, Blocks.Count > 0 ? Blocks[0].ID : (byte)0, null, false);
                 break;
             case 10:
-                Grenka.debris.Remove(hit.transform.gameObject);
-                fx.Impact(this, hit, 0, null, false);
-                Destroy(hit.transform.gameObject);
+                var debris = hit.transform.gameObject;
+                if (!Grenka.TryRemoveDebris(debris, out byte id)) break;
+                fx.Impact(this, hit, id, null, false, hit.transform);
+                Destroy(debris);
                 break;
         }
     }

@@ -1,0 +1,300 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+// Independent of the quality-dependent spark and smoke budget.
+internal sealed class BlockFragments
+{
+    const float HeavyLaunchMultiplier = 2.6f;
+
+    struct Fragment
+    {
+        public Vector3 position, velocity, spinAxis;
+        public float drag, spinRate, angle, simulated;
+        public bool heavy, landed;
+        public Vector3 faceNormal, faceU;
+        public Vector2 quadrant;
+        public bool flipV;
+        public Vector2 tile;
+        public float radius, birth, lifetime;
+    }
+
+    readonly List<Fragment> active = new List<Fragment>(256);
+    readonly System.Random random = new System.Random(1741);
+    readonly Mesh mesh = new Mesh { name = "Block fragments" };
+    readonly List<Vector3> vertices = new List<Vector3>(3072);
+    readonly List<Vector3> normals = new List<Vector3>(3072);
+    readonly List<Vector2> uvs = new List<Vector2>(3072);
+    readonly List<Vector2> tiles = new List<Vector2>(3072);
+    readonly List<int> indices = new List<int>(4608);
+    public int Count => active.Count;
+
+    public BlockFragments() => mesh.MarkDynamic();
+    public void Dispose() => Object.Destroy(mesh);
+
+    float Range(float min, float max) => Mathf.Lerp(min, max, (float)random.NextDouble());
+
+    public Vector3 Emit(Vector3 point, Vector3 normal, Vector3 incoming, byte block, bool heavy,
+        Transform looseBlock)
+    {
+        // Loose cubes rotate independently of the voxel grid. Choose the tile in local space.
+        Quaternion rotation = looseBlock ? looseBlock.rotation : Quaternion.identity;
+        Vector3 localNormal = Quaternion.Inverse(rotation) * normal;
+        var uv = BlockUVS.GetBlock(block);
+        Vector2 tile = localNormal.y > .5f ? new Vector2(uv.TextureX, uv.TextureY)
+            : localNormal.y < -.5f ? new Vector2(uv.TextureXBottom, uv.TextureYBottom)
+            : new Vector2(uv.TextureXSide, uv.TextureYSide);
+
+        Vector3 reflected = Vector3.Reflect(incoming.normalized, normal);
+        Vector3 axis = Vector3.Slerp(normal, reflected, .65f);
+        Quaternion tilt = Quaternion.FromToRotation(normal, axis);
+        // Same U and V directions as GenerateChunkMeshJob, including the underside.
+        Vector3 u = rotation * (Mathf.Abs(localNormal.x) > .5f ? Vector3.forward : Vector3.left);
+        Vector3 v = rotation * (Mathf.Abs(localNormal.y) > .5f ? Vector3.forward : Vector3.up);
+        bool flipV = Vector3.Dot(Vector3.Cross(normal, u), v) < 0;
+        float phase = Range(0, 2 * Mathf.PI);
+        int count = random.Next(5, 9);
+        // Bias edge hits back onto the removed face. Leave room for the largest chip.
+        Vector3 center = looseBlock
+            ? looseBlock.position + normal * .5f
+            : Vector3Int.FloorToInt(point - normal * .5f) + Vector3.one * .5f + normal * .5f;
+        Vector3 source = Vector3.Lerp(center, point, .32f);
+        int chips = heavy ? count - 4 : count;
+        int core = random.Next(chips);
+        int firstCorner = random.Next(4);
+        float now = Time.time;
+        Vector3 strike = Vector3.ProjectOnPlane(point - center, normal);
+        for (int i = 0; i < count; i++)
+        {
+            // One random size per band guarantees both fine chips and large chunks.
+            float size = (i + Range(0, 1)) / count;
+            bool splitsFace = i >= chips;
+            int corner = (firstCorner + i) % 4;
+            Vector2 quadrant = new Vector2(corner % 2, corner / 2);
+            Vector3 diagonal = u * (quadrant.x - .5f) + v * (quadrant.y - .5f);
+            float angle = phase + i * 2.399963f + Range(-.18f, .18f);
+            float cos = i == core ? Range(.95f, .99f) : Range(.7071068f, .88f);
+            Vector3 tangent = u * Mathf.Cos(angle) + v * Mathf.Sin(angle);
+            if (splitsFace)
+            {
+                // Crack away from the strike, not along four fixed diagonals.
+                Vector3 away = diagonal * .5f - strike + tangent * .14f;
+                tangent = Quaternion.AngleAxis(Range(-32, 32), normal) *
+                    (away.sqrMagnitude > .001f ? away.normalized : tangent);
+                if (!looseBlock && diagonal.y > 0)
+                {
+                    // A hit above the two upper centres would send both pieces down
+                    // into the crater. Break them over the lip on opposite sides.
+                    float edge = Mathf.InverseLerp(.05f, .35f, strike.y);
+                    Vector3 side = u * Mathf.Sign(quadrant.x - .5f);
+                    Vector3 lift = Vector3.Slerp(side, Vector3.up, Range(.59f, .81f));
+                    tangent = Vector3.Slerp(tangent, lift, Mathf.Lerp(.43f, 1, edge));
+                    cos = Range(.7071068f, .76f);
+                }
+            }
+            float sin = Mathf.Sqrt(1 - cos * cos);
+            Vector3 radial = tilt * tangent;
+            Vector3 direction = radial * sin + axis * cos;
+            if (!looseBlock && splitsFace && diagonal.y > 0 && strike.y > .2f && axis.y < 0)
+                direction = Quaternion.FromToRotation(normal, Vector3.ProjectOnPlane(axis, Vector3.up).normalized)
+                    * (tangent * sin + normal * cos);
+            // Fold the clipped edge of a grazing cone out of the wall.
+            float outward = Vector3.Dot(normal, direction);
+            if (outward < .08f)
+                direction = (direction + normal * (2 * (.08f - outward))).normalized;
+
+            float radius = Mathf.Lerp(.05f, .15f, size);
+            Vector3 offset = i == core ? Vector3.zero : Vector3.ProjectOnPlane(radial, normal) * .19f;
+            Vector3 origin = splitsFace ? center + diagonal * .5f : source + offset + normal * radius;
+            float speed = Mathf.Lerp(18f, 12.5f, size) * Range(.94f, 1.08f);
+            float drag = heavy ? Mathf.Lerp(.57f, .37f, size)
+                : Mathf.Lerp(7.8f, 3.8f, size) + 2.85f * Mathf.Max(0, .9f - direction.y);
+            float life = Range(.4f, .455f) + Mathf.Max(0, direction.y) *
+                (heavy ? Range(.28f, .34f) : Range(.135f, .235f));
+            Vector3 torque = Vector3.Cross(direction, normal) + new Vector3(Range(-.4f, .4f),
+                Range(-.4f, .4f), Range(-.4f, .4f));
+            active.Add(new Fragment
+            {
+                position = origin,
+                faceNormal = splitsFace ? normal : Vector3.zero,
+                faceU = u,
+                quadrant = quadrant,
+                flipV = flipV,
+                velocity = direction * (heavy ? speed * HeavyLaunchMultiplier : speed),
+                heavy = heavy, drag = drag,
+                spinAxis = torque.normalized, spinRate = Mathf.Lerp(1150f, 340f, size) * Range(.7f, 1.28f),
+                angle = splitsFace ? 0 : Range(0, 360),
+                tile = tile, radius = radius, birth = now, lifetime = life
+            });
+        }
+        return axis;
+    }
+
+    // Sample only existing terrain as a chip crosses a voxel top. No physics bodies,
+    // collider rebuilds or chunk creation. World voxel X is offset by one in storage.
+    static bool HasFloor(WorldGeneratorInit world, Vector3 p, int top)
+    {
+        if (!world) return false;
+        Vector3 cell = new Vector3(Mathf.Floor(p.x) + 1, top - 1, Mathf.Floor(p.z));
+        var chunk = world.GetChunck(cell);
+        if (!chunk) return false;
+        Vector3 local = cell - chunk.pos;
+        return chunk.GetBlock((int)local.x, (int)local.y, (int)local.z) != 0;
+    }
+
+    static void Advance(ref Fragment f, float age, WorldGeneratorInit world)
+    {
+        // Bound the distance between floor checks even on slow frames.
+        float gravity = f.heavy ? 54f : 40f;
+        while (f.simulated < age)
+        {
+            bool ballistic = f.heavy && !f.landed;
+            float step = ballistic && f.simulated < .1f ? 1f / 120f : 1f / 60f;
+            float nextTime = Mathf.Min(age, f.simulated + step);
+            float dt = nextTime - f.simulated;
+            Vector3 next;
+            if (ballistic)
+            {
+                // Split gravity around the exact quadratic-drag step. Air resistance
+                // eases continuously as the fragment loses speed.
+                f.velocity.y -= .5f * gravity * dt;
+                float loss = f.drag * f.velocity.magnitude * dt;
+                float travel = loss > .001f ? Mathf.Log(1 + loss) / loss : 1 - .5f * loss;
+                next = f.position + f.velocity * (dt * travel);
+                f.velocity /= 1 + loss;
+                f.velocity.y -= .5f * gravity * dt;
+            }
+            else
+            {
+                float travelTime = (1 - Mathf.Exp(-f.drag * dt)) / f.drag;
+                next = f.position + f.velocity * travelTime;
+                next.y -= gravity * (dt - travelTime) / f.drag;
+                f.velocity -= (f.velocity * f.drag + Vector3.up * gravity) * travelTime;
+            }
+            f.angle += f.spinRate * dt;
+            int top = Mathf.FloorToInt(f.position.y - f.radius + .0001f);
+            if (next.y < f.position.y && next.y - f.radius < top && HasFloor(world, next, top))
+            {
+                next.y = top + f.radius;
+                if (!f.landed)
+                {
+                    // One low skip, then lose the remaining energy sliding on the surface.
+                    f.landed = true;
+                    if (f.heavy) f.drag = 7f;
+                    f.velocity *= .46f;
+                    f.velocity.y = Mathf.Min(1.9f, -f.velocity.y * .48f);
+                    f.spinRate *= -.36f;
+                    f.lifetime = Mathf.Clamp(nextTime + .18f, .4f, .8f);
+                }
+                else
+                {
+                    f.velocity.y = 0;
+                    f.drag = 22;
+                    f.spinRate = 0;
+                }
+            }
+            f.position = next;
+            f.simulated = nextTime;
+        }
+    }
+
+    public void Draw(Camera camera, Vector3 eye, Vector3 forward)
+    {
+        if (active.Count == 0) return;
+        vertices.Clear();
+        normals.Clear();
+        uvs.Clear();
+        tiles.Clear();
+        indices.Clear();
+        float now = Time.time;
+        var world = WorldGeneratorInit.Inst;
+        for (int i = active.Count - 1; i >= 0; i--)
+        {
+            Fragment f = active[i];
+            float age = now - f.birth;
+            if (age >= f.lifetime)
+            {
+                active[i] = active[active.Count - 1];
+                active.RemoveAt(active.Count - 1);
+                continue;
+            }
+            Advance(ref f, age, world);
+            active[i] = f;
+            Vector3 p = f.position;
+            Vector3 toEye = eye - p;
+            if (Vector3.Dot(toEye, forward) >= 0) continue;
+            float scale = Mathf.SmoothStep(0, 1, (f.lifetime - age) / .065f);
+            if (f.landed) p.y -= f.radius * (1 - scale);
+            float r = f.radius * scale;
+            bool splitsFace = f.faceNormal != Vector3.zero;
+            Quaternion rotation = Quaternion.AngleAxis(f.angle, f.spinAxis);
+            Vector3 x, y, z;
+            Vector2 uvStart = Vector2.zero, uvEnd = Vector2.one;
+            if (splitsFace)
+            {
+                // The four pieces start as the actual struck face, then shed their
+                // outer material into the dust as they break free of the voxel.
+                float shell = 1 - Mathf.SmoothStep(0, 1, age / .07f);
+                r = Mathf.Lerp(r, .244f, shell);
+                p -= f.faceNormal * (.22f * shell);
+                toEye = eye - p;
+                x = rotation * f.faceU;
+                z = rotation * f.faceNormal;
+                y = Vector3.Cross(z, x);
+                uvStart = f.quadrant * (.5f * shell);
+                uvEnd = uvStart + Vector2.one * (1 - .5f * shell);
+                if (f.flipV)
+                    (uvStart.y, uvEnd.y) = (uvEnd.y, uvStart.y);
+            }
+            else
+            {
+                x = rotation * Vector3.right;
+                y = rotation * Vector3.up;
+                z = rotation * Vector3.forward;
+            }
+            Face(p, toEye, x, y, z, r, f.tile);
+            Face(p, toEye, y, z, x, r, f.tile);
+            Face(p, toEye, z, x, y, r, f.tile, uvStart, uvEnd);
+        }
+
+        // Use the terrain's opaque pass, lighting and atlas sampling, including at a distance.
+        if (vertices.Count == 0 || !world || !world.mat) return;
+        mesh.Clear();
+        mesh.SetVertices(vertices);
+        mesh.SetNormals(normals);
+        mesh.SetUVs(0, uvs);
+        mesh.SetUVs(3, tiles);
+        mesh.SetTriangles(indices, 0);
+        var render = new RenderParams(world.mat) { camera = camera, receiveShadows = true, worldBounds = mesh.bounds };
+        Graphics.RenderMesh(render, mesh, 0, Matrix4x4.identity);
+    }
+
+    // Only the facing side of each pair is visible. Flip winding with the normal.
+    void Face(Vector3 p, Vector3 toEye, Vector3 normal, Vector3 u, Vector3 v, float r, Vector2 tile)
+        => Face(p, toEye, normal, u, v, r, tile, Vector2.zero, Vector2.one);
+
+    void Face(Vector3 p, Vector3 toEye, Vector3 normal, Vector3 u, Vector3 v, float r, Vector2 tile,
+        Vector2 lo, Vector2 hi)
+    {
+        float sign = Mathf.Sign(Vector3.Dot(normal, toEye));
+        normal *= sign;
+        p += normal * r;
+        u *= sign * r;
+        v *= r;
+        int n = vertices.Count;
+        vertices.Add(p - u - v);
+        vertices.Add(p + u - v);
+        vertices.Add(p + u + v);
+        vertices.Add(p - u + v);
+        uvs.Add(lo);
+        uvs.Add(new Vector2(hi.x, lo.y));
+        uvs.Add(hi);
+        uvs.Add(new Vector2(lo.x, hi.y));
+        for (int j = 0; j < 4; j++)
+        {
+            normals.Add(normal);
+            tiles.Add(tile);
+        }
+        indices.Add(n); indices.Add(n + 1); indices.Add(n + 2);
+        indices.Add(n); indices.Add(n + 2); indices.Add(n + 3);
+    }
+}

@@ -2,7 +2,6 @@ Shader "Legacy/ShotFX"
 {
     Properties
     {
-        _Atlas ("Blocks", 2D) = "white" {}
         _Density ("Smoke density", 2D) = "gray" {}
         _Volume ("Smoke lighting atlas", 2D) = "black" {}
     }
@@ -18,8 +17,6 @@ Shader "Legacy/ShotFX"
             #pragma vertex vert
             #pragma fragment frag
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            TEXTURE2D(_Atlas);
-            SAMPLER(sampler_Atlas);
             TEXTURE2D(_Density);
             SAMPLER(sampler_Density);
             TEXTURE2D(_Volume);
@@ -109,6 +106,13 @@ Shader "Legacy/ShotFX"
                     a *= (1 - smoothstep(.23h, .99h, age)) * (1 - smoothstep(.72h, .99h, dot(q,q)));
                     half3 light = half3(.13h,.11h,.10h) * vol.r + half3(.76h,.74h,.71h) * vol.g
                         + half3(.14h,.13h,.12h) * vol.b;
+                    if (tint.r < .5h)
+                    {
+                        half heat = 1 - smoothstep(.04h, .39h, age);
+                        light = half3(.065h,.042h,.026h) * vol.r + half3(.67h,.52h,.38h) * vol.g
+                            + half3(.18h,.13h,.08h) * vol.b
+                            + half3(2.55h,.62h,.065h) * heat * (vol.g + vol.r * .28h);
+                    }
                     return half4(light * a, vol.r * a);
                 }
                 if (i.uv.z > 4.5)
@@ -142,8 +146,6 @@ Shader "Legacy/ShotFX"
                         return half4((tint + f*f*f) * (a*f*f), 0);
                     a *= f*f;
                 }
-                else if (i.uv.z > 3.5)
-                    tint *= SAMPLE_TEXTURE2D(_Atlas, sampler_Atlas, i.uv.xy).rgb;
                 return half4(tint * a, a);
             }
             ENDHLSL

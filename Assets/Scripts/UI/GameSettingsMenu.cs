@@ -41,6 +41,7 @@ public sealed class GameSettingsMenu : MonoBehaviour
         closeButton.onClick.AddListener(Close);
         fpsToggle.onValueChanged.AddListener(SaveFps);
         listenersBound = true;
+        RefreshOpenButton();
     }
 
     private void OnDisable()
@@ -66,6 +67,18 @@ public sealed class GameSettingsMenu : MonoBehaviour
             Open();
     }
 
+    private void LateUpdate()
+    {
+        RefreshOpenButton();
+    }
+
+    private void RefreshOpenButton()
+    {
+        bool canShow = !panel.activeSelf && Cursor.lockState != CursorLockMode.Locked;
+        if (openButton.gameObject.activeSelf != canShow)
+            openButton.gameObject.SetActive(canShow);
+    }
+
     public void Open()
     {
         if (!listenersBound || panel.activeSelf)
@@ -77,8 +90,8 @@ public sealed class GameSettingsMenu : MonoBehaviour
 
         var eventSystem = EventSystem.current;
         previousSelection = eventSystem ? eventSystem.currentSelectedGameObject : null;
-        openButton.gameObject.SetActive(false);
         panel.SetActive(true);
+        RefreshOpenButton();
         if (eventSystem)
             eventSystem.SetSelectedGameObject(fpsToggle.gameObject);
     }
@@ -89,10 +102,10 @@ public sealed class GameSettingsMenu : MonoBehaviour
             return;
 
         panel.SetActive(false);
-        openButton.gameObject.SetActive(true);
         if (pausedGame)
             pausedGame.SetSettingsMenuOpen(false);
         pausedGame = null;
+        RefreshOpenButton();
 
         var eventSystem = EventSystem.current;
         if (eventSystem)
@@ -111,23 +124,21 @@ public sealed class GameSettingsMenu : MonoBehaviour
     {
         if (shakeRow) return;
         ShotFeedback.ReadSettings();
-        var card = fpsToggle.transform.parent;
-        var frame = card.parent.GetComponent<LayoutElement>();
-        frame.preferredHeight = 420;
-        ((RectTransform)frame.transform.parent).SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 420);
 
-        shakeRow = Row("Shake", "Тряска камеры", -220);
+        shakeRow = Row("Shake", "Тряска камеры");
         shakeRow.SetIsOnWithoutNotify(ShotFeedback.Shake);
         SetShake(ShotFeedback.Shake, false);
         shakeRow.onValueChanged.AddListener(on => SetShake(on, true));
 
-        qualityRow = Row("Effects", "Эффекты", -294);
+        qualityRow = Row("Effects", "Эффекты");
         qualityRow.transform.Find("Track").gameObject.SetActive(false);
         qualityValue = qualityRow.transform.Find("State").GetComponent<TMP_Text>();
-        qualityValue.rectTransform.anchoredPosition = new Vector2(-102, 0);
-        qualityValue.rectTransform.sizeDelta = new Vector2(196, 38);
+        qualityValue.rectTransform.anchorMin = new Vector2(0.53f, 0f);
+        qualityValue.rectTransform.anchorMax = Vector2.one;
+        qualityValue.rectTransform.offsetMin = new Vector2(0f, 8f);
+        qualityValue.rectTransform.offsetMax = new Vector2(-25f, -8f);
         qualityValue.color = fpsOnColor;
-        qualityValue.alignment = TextAlignmentOptions.Center;
+        qualityValue.alignment = TextAlignmentOptions.MidlineRight;
         ShowQuality();
         qualityRow.onValueChanged.AddListener(_ =>
         {
@@ -143,11 +154,10 @@ public sealed class GameSettingsMenu : MonoBehaviour
 
     void ShowQuality() => qualityValue.SetText("<  " + Levels[ShotFeedback.Quality] + "  >");
 
-    Toggle Row(string rowName, string label, float y)
+    Toggle Row(string rowName, string label)
     {
         var row = Instantiate(fpsToggle, fpsToggle.transform.parent);
         row.name = rowName;
-        ((RectTransform)row.transform).anchoredPosition = new Vector2(0, y);
         row.transform.Find("Label").GetComponent<TMP_Text>().SetText(label);
         return row;
     }
