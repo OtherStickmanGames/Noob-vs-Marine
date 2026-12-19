@@ -1,462 +1,405 @@
-using System.Linq;
-using System.Collections;
-using System.Collections.Generic;
+using Unity.Collections;
+using Unity.Mathematics;
 using UnityEngine;
-using UnityEngine.Events;
-using UnityEngine.Scripting;
-using System;
 using Random = UnityEngine.Random;
 
-public class PathfinderAgent : MonoBehaviour
+public sealed partial class PathfinderAgent : MonoBehaviour
 {
-    RaycastHit[] allyHits = new RaycastHit[16];
     public GameObject hip;
-    public float rayLength = 10;
-    public Vector3 rayOffset;
-    [Tooltip("ѕауза перед следующим поиском пути, случайно от min до max секунд")]
-    public float minPathfindDelay = 1f;
-    public float maxPathfindDelay = 2f;
-
     [ReadOnlyField] public Character target;
     [ReadOnlyField] public Character character;
     [ReadOnlyField] public State state;
     [ReadOnlyField] public float lifetime;
+    [ReadOnlyField] public RouteStyle style;
+    [ReadOnlyField] public JumpHabit habit;
+    public enum State { Idle, Finding, Found, Move }
 
-    public List<Vector3> path = new List<Vector3>();
+    // Stored in reverse travel order, so consuming a waypoint is O(1).
+    NativeList<RoutePoint> route;
+    public NativeArray<RoutePoint>.ReadOnly Route => route.AsArray().AsReadOnly();
+    internal NativeArray<RoutePoint> RouteBuffer => route.AsArray();
+    public int Team => (int)character.team;
+    public bool WantsPath => character && !character.IsAnig && !character.IsStun && Valid(target) && waiting;
+    public bool CanBeginSearch => WantsPath && motor.HasFooting && !inFlight;
+    public int OptionalJumps { get; private set; }
+    public int RequiredJumps { get; private set; }
+    public int Recoveries { get; private set; }
 
-    Pathfinder pathfinder;
-    Vector3 point;
-    bool hasPoint;
-    MoveComponent moveComponent;
-    Coroutine checkShotThroughAllyRoutine;
-
-    Vector2 randomOffset;
-    Vector3 targetPos;// вынесено, чтобы не было аллокации
-    Ray shotRay;
-
-    float distanceToTarget;
-    float timerShotThroughAllyThresold;
-    float checkDistToTargetTimer;
-    float checkTargetTimer;
-    float pathfindTimer;
-    float pathfindDelay;
-    bool playerHunter;
-    bool pathfindingStarted;
-    private UnityEvent playerAnnigedEvent;
-
-
-    private void Start()
+    Pathfinder planner;
+    NavigationSettings settings;
+    MoveComponent motor;
+    NavBody body;
+    SurfaceField Field => planner.Navigator.field;
+    float3 Feet
     {
-        pathfinder = Pathfinder.Single;
-        moveComponent = GetComponent<MoveComponent>();
+        get
+        {
+            float3 p = transform.position;
+            p.y = math.round(p.y + footOffset);
+            return p;
+        }
+    }
+
+    float footOffset;
+    bool hunter, waiting, reserved;
+    int side, routeRevision;
+    float nextPlan, nextCheck, earliestRequest;
+    int failures;
+    Character deferred, nearby;
+    float retryAt;
+    float yieldingSince = -1f, retryYieldAt;
+
+    public static NavBody BodyFor(CharacterController controller, MoveComponent motor)
+    {
+        var scale = controller.transform.lossyScale;
+        return new NavBody
+        {
+            radius = controller.radius * math.max(scale.x, scale.z),
+            height = controller.height * scale.y,
+            step = controller.stepOffset,
+            speed = motor.Sprint ? motor.SprintSpeed : motor.MoveSpeed,
+            gravity = math.abs(motor.Gravity),
+            jumpHeight = motor.JumpHeight
+        };
+    }
+
+    void Awake() => route = new NativeList<RoutePoint>(128, Allocator.Persistent);
+
+    void OnDestroy()
+    {
+        if (route.IsCreated) route.Dispose();
+    }
+
+    void Start()
+    {
+        planner = Pathfinder.Single;
+        settings = planner.Settings;
+        motor = GetComponent<MoveComponent>();
         character = GetComponent<Character>();
-
-        timerShotThroughAllyThresold = Random.Range(0.8f, 1.3f);
-
+        var controller = GetComponent<CharacterController>();
+        var scale = transform.lossyScale;
+        body = BodyFor(controller, motor);
+        footOffset = controller.center.y * scale.y - body.height * .5f;
+        var profile = planner.Profile(character.nickname ?? name);
+        style = profile.style;
+        habit = profile.habit;
+        side = profile.side;
+        var player = GameManager.Single.player;
+        hunter = player && player.Character.team != character.team && Random.value < .3f;
+        nextCheck = Time.time + Random.Range(0, .35f);
+        ScheduleHop();
         EventsHolder.aiSpawned?.Invoke(this);
+    }
 
-        // ƒелаем в качестве цели только игрока с веро€тностью в 30%
-        if (GameManager.Single.player && GameManager.Single.player.Character.team != character.team)
+    bool Valid(Character other) => other && !other.IsAnig && !other.IsStun && other.team != character.team;
+
+    bool InSight(Character other)
+    {
+        if (!Valid(other)) return false;
+        float3 p = transform.position, q = other.transform.position;
+        float range = character.distanceToAtttack;
+        return math.distancesq(p, q) < range * range &&
+            Field.Visible(p + new float3(0, body.height * .78f, 0), q + new float3(0, 1.4f, 0));
+    }
+
+    // Spawned characters fall from well above the reachable terrain. Only
+    // acquire a new destination on contact. An existing target can still jump.
+    bool CanAcquire(Character other) =>
+        Valid(other) && other != deferred && other.characterController &&
+        (other.characterController.isGrounded || Legacy.Vehicles.VehicleSeat.For(other));
+
+    Character Choose()
+    {
+        var player = GameManager.Single.player;
+        if (hunter && player && CanAcquire(player.Character)) return player.Character;
+        Character choice = null;
+        int count = 0;
+        var all = GameManager.Single.allPlayers;
+        for (int i = 0; i < all.Count; i++)
         {
-            if (Random.Range(0, 100) < 30)
-            {
-                playerHunter = true;
-                playerAnnigedEvent = GameManager.Single.onPlayerAnniged;
-                playerAnnigedEvent?.AddListener(Player_Anniged);
-            }
+            var other = all[i];
+            if (CanAcquire(other) && Random.Range(0, ++count) == 0) choice = other;
+        }
+        return choice;
+    }
+
+    void ChangeTarget(Character next)
+    {
+        StopNavigation();
+        target = next;
+        nextPlan = 0;
+        avoid = 0;
+        ResetProgress();
+    }
+
+    void DeferTarget()
+    {
+        deferred = target;
+        retryAt = Time.time + settings.targetRetry;
+        ChangeTarget(Choose());
+        BackOff();
+    }
+
+    void BackOff()
+    {
+        failures = math.min(4, failures + 1);
+        earliestRequest = Time.time + .2f * failures;
+    }
+
+    void CheckTargets()
+    {
+        if (!Valid(target)) ChangeTarget(Choose());
+        if (deferred && Time.time >= retryAt)
+        {
+            if (Valid(deferred) && !InSight(target)) ChangeTarget(deferred);
+            deferred = null;
         }
     }
 
-    private void OnDestroy()
-    {
-        playerAnnigedEvent?.RemoveListener(Player_Anniged);
-    }
+    AgentDecision decision;
 
-    private void Player_Anniged()
+    public AgentFrame PrepareFrame(NativeList<RoutePoint> points)
     {
-        playerHunter = false;
-        SetRandomTarget();
-    }
-
-    public void LogicUpdate()
-    {
+        if (!planner || !planner.Ready || !character || character.IsAnig) return default;
         lifetime += Time.deltaTime;
-        pathfindTimer += Time.deltaTime;
-
-        var isThereEnemy = CheckNearEnemy();
-
-        if (!target || character.IsStun)
-            return;
-
-        IntervalCheckDistanceToTarget();
-        //Pathfinding();
-
-        if (distanceToTarget < character.distanceToAtttack)
+        motor.Jump = false;
+        if (character.IsStun) { StopNavigation(); return default; }
+        bool grounded = motor.HasFooting;
+        bool refresh = Time.time >= nextCheck && !Crossing(grounded);
+        if (refresh)
         {
-            var dir = (target.transform.position - transform.position).normalized;
-
-            hip.transform.forward = dir;
-
-            if (!character.grenkaThrowing)// ѕока идет анимаци€ бросани€ греники, ничего не должно происходить
-            {
-                if (Random.Range(0, 100) < 18)
-                {
-                    character.ThrowGrenka();
-                }
-                else
-                {
-                    character.IsShot = true;
-                    character.shotRay = new Ray(transform.position + (Vector3.up * 1.8f), dir);
-                }
-            }
-
-            //CheckStandPosition();
-        }
-        else
-        {
-            if (!isThereEnemy)
-                character.IsShot = false;
-
-            Pathfinding();
-            //StartCoroutine(Pathfinding());
+            nextCheck = Time.time + Random.Range(.28f, .5f);
+            CheckTargets();
+            nearby = null;
         }
 
-        if (path.Count > 0)
+        float3 feet = Feet;
+        int i = route.Length - 1;
+        while (i >= 0 && Reached(i, feet, grounded)) i--;
+        bool steer = grounded && !inFlight;
+        bool hop = steer && i >= 0 && route[i].arrival == Passage.Walk &&
+            habit != JumpHabit.Necessary && motor.CanJump && Time.time >= nextHop;
+        float elapsed = Time.time - lastProgress;
+        float sign = (GetInstanceID() & 1) == 0 ? -1 : 1;
+        int first = points.Length;
+        if (hop) points.AddRange(route.AsArray().GetSubArray(0, i + 1));
+        else if (i >= 0) points.Add(route[i]);
+
+        return new AgentFrame
         {
-            if (!hasPoint)
-            {
-                point = path[0];
-                hasPoint = true;
-            }
-        }
-        else
-        {
-            moveComponent.Movenment = Vector2.zero;
-            //CheckNearEnemy();
-        }
-
-        if (hasPoint)
-        {
-            SetTargetPos();
-
-            var distance = Vector3.Distance(transform.position, targetPos);
-            if (distance < 1.1f)
-            {
-                path.RemoveAt(0);
-                hasPoint = false;
-                moveComponent.Movenment = Vector2.zero;
-                randomOffset = new Vector2(Random.Range(-0.1f, 0.1f), Random.Range(-0.1f, 0.1f)) * 30f;
-            }
-            else
-            {
-                var minePos2 = new Vector2(transform.position.x, transform.position.z);
-                var pointPos2 = new Vector2(point.x, point.z);
-                pointPos2 += randomOffset;
-                var movenment = (pointPos2 - minePos2).normalized;
-
-                var dir = (targetPos - transform.position).normalized;
-
-                if (Physics.Raycast(transform.position - rayOffset, dir, out var hit, rayLength))
-                {
-                    //print("надо сигать");
-                    moveComponent.Jump = true;
-                }
-
-                state = State.Move;
-                moveComponent.Movenment = movenment;
-            }
-        }
-        else if (!correctPos)
-        {
-            moveComponent.Movenment = Vector2.zero;
-        }
+            self = character.GetInstanceID(), team = Team,
+            position = transform.position, feet = feet, body = body,
+            target = target ? target.GetInstanceID() : 0,
+            nearby = nearby ? nearby.GetInstanceID() : 0, refreshNearby = refresh,
+            range = character.distanceToAtttack, separation = settings.separationRadius,
+            strength = settings.separationStrength, first = first, length = points.Length - first,
+            grounded = grounded, steer = steer, checkJump = elapsed >= settings.evadeAfter && motor.CanJump,
+            evadeSign = elapsed < settings.correctAfter ? 0 : elapsed < settings.evadeAfter ? sign : -sign,
+            hopRun = hop ? body.speed * (body.FlightTime(0) + motor.JumpTimeout + .15f) : 0
+        };
     }
 
-    void SetTargetPos()
-    {
-        targetPos.x = point.x;
-        targetPos.y = transform.position.y;
-        targetPos.z = point.z;
-        targetPos.x += randomOffset.x;
-        targetPos.z += randomOffset.y;
-    }
+    bool Crossing(bool grounded) => route.Length > 0 && !grounded &&
+        (inFlight || route[route.Length - 1].arrival == Passage.Drop);
 
-    bool CheckNearEnemy()
+    public void LogicUpdate(AgentDecision perception, Character visibleNeighbour)
     {
-        if (character.grenkaThrowing)
-            return false;
-
-        foreach (var enemy in GetTargets())
+        decision = perception;
+        if (visibleNeighbour) nearby = visibleNeighbour;
+        bool reached = perception.targetVisible && Valid(target);
+        var visible = reached ? target : Valid(visibleNeighbour) ? visibleNeighbour : null;
+        // Finish a committed crossing even if the target disappears or a later
+        // section of the path changes. Re-evaluate the rest on touchdown.
+        if (Crossing(motor.HasFooting))
         {
-            var dist = Vector3.Distance(enemy.transform.position, transform.position);
-            if (dist < character.distanceToAtttack)
+            if (visible) Engage(visible);
+            else character.IsShot = false;
+            if (routeRevision != planner.Navigator.Revision && !Field.Supported(route[route.Length - 1].position))
             {
-                if (!character.grenkaThrowing)// ѕока идет анимаци€ бросани€ греники, ничего не должно происходить
-                {
-                    if (Random.Range(0, 100) < 18)
-                    {
-                        character.ThrowGrenka();
-                    }
-                    else
-                    {
-                        var dir = (enemy.transform.position - transform.position).normalized;
-
-                        hip.transform.forward = dir;
-                        character.IsShot = true;
-                        shotRay.direction = dir;
-                        shotRay.origin = transform.position + (Vector3.up * 1.8f);
-                        character.shotRay = shotRay;
-                    }
-                }
-
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    public void CheckTarget()
-    {
-        checkTargetTimer += Time.deltaTime * Random.Range(1f, 1.8f);
-
-        if(checkTargetTimer > 0.5f)
-        {
-            checkTargetTimer = 0;
-
-            if (!target || target.IsAnig || target.IsStun)
-            {
-                SetRandomTarget();
-            }
-
-            if (!target)
-            {
-                SetIdle();
-            }
-        }
-    }
-
-    public void CalculateDistanceToTarget()
-    {
-        distanceToTarget = Vector3.Distance(target.transform.position, transform.position);
-    }
-
-    void IntervalCheckDistanceToTarget()
-    {
-        checkDistToTargetTimer += Time.deltaTime * Random.Range(1f, 1.8f);
-
-        if (checkDistToTargetTimer > 1.8f)
-        {
-            checkDistToTargetTimer = 0;
-
-            var dist = Vector3.Distance(transform.position, target.transform.position);
-            if (dist < character.distanceToAtttack)
-            {
-                path.Clear();
-                hasPoint = false;
-                moveComponent.Movenment = Vector2.zero;
-            }
-        }
-    }
-
-    void SetRandomTarget()
-    {
-        if (playerHunter && GameManager.Single.player)
-        {
-            target = GameManager.Single.player.Character;
-            if (target != null)
-            {
+                StopNavigation();
+                nextPlan = 0;
                 return;
             }
-        }
-
-        var targets = GetTargets();
-        if (targets.Count > 0)
-        {
-            target = targets[Random.Range(0, targets.Count)];
-        }
-    }
-
-    readonly List<Character> targets = new List<Character>();// No Alloc
-    List<Character> GetTargets()
-    {
-        targets.Clear();
-        var allPlayers = GameManager.Single.allPlayers;
-        for (int i = 0; i < allPlayers.Count; i++)
-        {
-            var p = allPlayers[i];
-            if (p && p.team != character.team && !p.IsStun && !p.IsAnig)
-            {
-                targets.Add(p);
-            }
-        }
-
-        return targets;
-    }
-
-    void Pathfinding()
-    {
-        if (!moveComponent.Grounded)
+            Follow();
             return;
-
-        // ѕоиск теперь занимает один кадр, поэтому между поисками выдерживаем паузу,
-        // иначе бот перестраивал бы путь каждый кадр
-        if (!pathfindingStarted && pathfindTimer > pathfindDelay)
+        }
+        if (perception.supported && !inFlight && !motor.Sleep && Time.time >= retryYieldAt &&
+            Legacy.Vehicles.SkatTraffic.Active &&
+            Legacy.Vehicles.SkatTraffic.TryStep(Feet, body, Field, out var sidestep))
         {
-            pathfindingStarted = true;
-            pathfinder.RequestPath(this, target.transform.position);
-            state = State.Finding;
+            if (visible) Engage(visible);
+            else character.IsShot = false;
+            // If another pedestrian blocks the sidestep, hand control back to
+            // normal navigation rather than holding a stalled agent indefinitely.
+            if (yieldingSince < 0f) yieldingSince = Time.time;
+            if (Time.time - yieldingSince >= .85f) retryYieldAt = Time.time + .6f;
+            // Release the old route once. Replan from the new footing when clear
+            // instead of steering back to a waypoint underneath a moving craft.
+            if (waiting || route.Length > 0) StopNavigation();
+            ResetProgress();
+            nextPlan = 0;
+            motor.MoveLimit = .65f;
+            motor.Movenment = sidestep;
+            return;
+        }
+        yieldingSince = -1f;
+        if (!Valid(target)) { character.IsShot = false; StopNavigation(); return; }
+        if (visible) Engage(visible);
+        else character.IsShot = false;
+        if (reached && motor.HasFooting)
+        {
+            StopNavigation();
+            ResetProgress();
+            return;
+        }
+        if (route.Length > 0 && routeRevision != planner.Navigator.Revision) CheckEdits();
+        if (!waiting && motor.HasFooting && Time.time >= nextPlan && Time.time >= earliestRequest && !inFlight)
+        {
+            // A destroyed voxel vanishes before the terrain collider is rebuilt.
+            // Do not mistake this transient loss of support for an unreachable target.
+            if (decision.supported) Request(route.Length == 0);
+            else earliestRequest = Time.time + .1f;
+        }
+        if (route.Length > 0) Follow();
+        else { inFlight = false; Brake(); }
+    }
+
+    void Engage(Character other)
+    {
+        var dir = (other.transform.position - transform.position).normalized;
+        hip.transform.forward = dir;
+        if (character.grenkaThrowing) return;
+        if (Random.Range(0, 100) < 18) character.ThrowGrenka();
+        else
+        {
+            character.IsShot = true;
+            character.shotRay = new Ray(transform.position + Vector3.up * 1.8f, dir);
         }
     }
 
-    //IEnumerator Pathfinding()
-    //{
-    //    if (pathfindAvailable && moveComponent.Grounded)
-    //    {
-    //        if (!pathfindingStarted)
-    //        {
-    //            pathfindingStarted = true;
-    //            pathfinder.FindPath(this, target.transform);
-    //        }
-    //    }
-
-    //    yield return null;
-    //}
-
-    void SetIdle()
+    void Request(bool urgent)
     {
-        path.Clear();
-        hasPoint = false;
-        moveComponent.Movenment = Vector2.zero;
-        character.IsShot = false;
+        earliestRequest = Time.time + .18f;
+        waiting = true;
+        state = State.Finding;
+        planner.Request(this, urgent);
     }
 
-    // foundPath Ч общий буфер Pathfinder, поэтому точки копируютс€ в свой список
-    public void SetPath(List<Vector3> foundPath)
+    public void CancelRequest()
     {
+        waiting = false;
+        Reserve(route.Length > 0);
+        state = route.Length == 0 ? State.Idle : State.Move;
+        nextPlan = 0;
+    }
+
+    public RouteQuery Query()
+    {
+        Reserve(false);
+        return new RouteQuery
+        {
+            start = Feet,
+            target = target.transform.position,
+            body = body,
+            range = math.max(.5f, character.distanceToAtttack - 1),
+            costs = settings.Costs((int)style),
+            side = side,
+            avoid = Time.time < avoidUntil ? avoid : 0
+        };
+    }
+
+    public void Receive(RouteState status, int revision)
+    {
+        waiting = false;
+        var nav = planner.Navigator;
+        if (!motor.HasFooting || inFlight)
+        {
+            CancelRequest();
+            return;
+        }
+        if (status != RouteState.Found)
+        {
+            if (revision != nav.Revision && failures == 0) { Reserve(true); BackOff(); return; }
+            DeferTarget();
+            return;
+        }
+        var path = nav.job.result.AsArray();
+        var connection = nav.Validate(path, Feet, body, revision, true, true);
+        if (connection.length == 0)
+        {
+            Reserve(true);
+            BackOff();
+            nextPlan = 0;
+            return;
+        }
+        route.Clear();
+        route.AddRange(path.GetSubArray(0, connection.length));
+        int first = connection.length - 1;
+        var start = route[first];
+        start.arrival = connection.arrival;
+        route[first] = start;
+        routeRevision = nav.Revision;
+        Reserve(true);
+        lastNode = -1;
         state = State.Found;
-
-        if (character.IsAnig)
-            return;
-
-        pathfindingStarted = false;
-        pathfindTimer = 0;
-        pathfindDelay = Random.Range(minPathfindDelay, maxPathfindDelay);
-
-        path.Clear();
-        for (int i = 0; i < foundPath.Count; i++)
-        {
-            path.Add(foundPath[i]);
-        }
-
-        if (path.Count > 0)
-        {
-            // Ѕлижайша€ к боту точка пути, из равных перва€
-            var idx = 0;
-            var nearestDistance = Vector3.Distance(transform.position, path[0]);
-            for (int i = 1; i < path.Count; i++)
-            {
-                var distance = Vector3.Distance(transform.position, path[i]);
-                if (distance < nearestDistance)
-                {
-                    nearestDistance = distance;
-                    idx = i;
-                }
-            }
-
-            if (idx + 2 < path.Count)
-                idx++;
-
-            path.RemoveRange(0, idx + 1);
-        }
-
-        hasPoint = false;
+        nextPlan = Time.time + Interval(settings.replanInterval);
     }
 
-    float checkTimer;
-    bool correctPos;
-
-    void CheckStandPosition()
+    void Reserve(bool value)
     {
-        checkTimer += Time.deltaTime;
+        if (reserved == value) return;
+        reserved = value;
+        if (!planner || planner.Navigator == null) return;
+        for (int i = 0; i < route.Length; i++) planner.Navigator.Reserve(Team, route[i].id, value ? 1 : -1);
+    }
 
-        if (checkShotThroughAllyRoutine == null && !hasPoint && checkTimer > timerShotThroughAllyThresold && character.ShotHitCount > 0)
+    void CheckEdits()
+    {
+        var nav = planner.Navigator;
+        var check = nav.Validate(route.AsArray(), Feet, body, routeRevision, motor.HasFooting, false);
+        routeRevision = nav.Revision;
+        if (check.length != 0) return;
+        StopNavigation();
+        earliestRequest = 0;
+        nextPlan = 0;
+    }
+
+    public void StopNavigation()
+    {
+        if (!route.IsCreated) return;
+        if (waiting && planner) planner.Cancel(this);
+        waiting = false;
+        Reserve(false);
+        route.Clear();
+        lastNode = -1;
+        inFlight = false;
+        state = State.Idle;
+        if (motor) Brake();
+    }
+
+    void OnDisable() => StopNavigation();
+
+    static float Interval(Vector2 interval) => Random.Range(interval.x, interval.y);
+
+#if UNITY_EDITOR
+    void OnDrawGizmos()
+    {
+        if (settings && settings.showStyles)
+            UnityEditor.Handles.Label(transform.position+Vector3.up*3.5f,$"{style} / {habit}");
+    }
+
+    void OnDrawGizmosSelected()
+    {
+        if (!route.IsCreated || !settings || !settings.selectedPath) return;
+        Vector3 from=transform.position;
+        for(int i=route.Length-1;i>=0;i--)
         {
-            checkShotThroughAllyRoutine = StartCoroutine(Async());
-
-            IEnumerator Async()
-            {
-                // New shots reuse the ray buffer while this coroutine yields.
-                int count = character.ShotHitCount;
-                if (allyHits.Length < count) System.Array.Resize(ref allyHits, character.shotHits.Length);
-                System.Array.Copy(character.shotHits, allyHits, count);
-                for (int i = 0; i < count; ++i)
-                {
-                    var hit = allyHits[i];
-                    if (hit.transform)
-                    {
-                        var hited = hit.transform.GetComponent<Character>();
-                        if (hited && hited.team == character.team)
-                        {
-                            var pos2D = new Vector2(transform.position.x, transform.position.z);
-                            var offsetPos = pos2D + Random.insideUnitCircle;
-                            moveComponent.Movenment = (offsetPos - pos2D).normalized;
-                            correctPos = true;
-                            break;
-                        }
-                        else
-                        {
-                            correctPos = false;
-                            checkTimer = 0;
-                        }
-
-                        
-                    }
-
-                    yield return null;
-                }
-
-                checkShotThroughAllyRoutine = null;
-                //var hits = character.shotHits.ToList().FindAll(h => h.transform?.GetComponent<Character>());
-                //var souznick = hits.Find(h => h.transform.GetComponent<Character>().team == character.team);
-                //if (souznick.transform)
-                //{
-                //    var pos2D = new Vector2(transform.position.x, transform.position.z);
-                //    var offsetPos = pos2D + Random.insideUnitCircle;
-                //    moveComponent.Movenment = (offsetPos - pos2D).normalized;
-                //    correctPos = true;
-                //    //print("arrgghh");
-                //}
-                //else
-                //{
-                //    correctPos = false;
-                //}
-
-                //checkTimer = 0;
-            }
-
-
+            var p=route[i];
+            Gizmos.color=p.arrival==Passage.Jump ? Color.yellow : p.arrival==Passage.Drop ? new Color(1,.45f,0) : Color.cyan;
+            Gizmos.DrawLine(from,p.position);
+            Gizmos.DrawSphere(p.position,.2f);
+            from=p.position;
         }
     }
-
-    // “екущий путь бота в окне Scene, когда бот выделен
-    private void OnDrawGizmosSelected()
-    {
-        Gizmos.color = Color.yellow;
-        var from = transform.position;
-        foreach (var pathPoint in path)
-        {
-            Gizmos.DrawLine(from, pathPoint);
-            Gizmos.DrawSphere(pathPoint, 0.5f);
-            from = pathPoint;
-        }
-    }
-
-    public enum State
-    {
-        Idle = 0,
-        Finding = 1,
-        Found = 2, 
-        Move = 3
-    }
+#endif
 }

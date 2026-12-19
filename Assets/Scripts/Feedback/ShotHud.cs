@@ -1,6 +1,7 @@
 using LeTai.Asset.TranslucentImage;
 using UnityEngine;
 using UnityEngine.UI;
+using Legacy.Vehicles;
 
 [DefaultExecutionOrder(200)] // Check the displayed aim after CinemachineBrain moves the camera.
 public sealed class ShotHud : MonoBehaviour
@@ -84,19 +85,24 @@ public sealed class ShotHud : MonoBehaviour
                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) == aimHits.Length)
             System.Array.Resize(ref aimHits, aimHits.Length * 2);
 
-        // Hits are unordered. Only the player's own colliders are transparent to the check.
+        // Hits are unordered. Ignore the local crew throughout the seat transition.
         Collider nearest = null;
         float distance = float.PositiveInfinity;
+        var seat = VehicleSeat.For(player);
+        var ownCraft = seat ? seat.GetComponent<SkatCraft>() : null;
         for (int i = 0; i < count; i++)
         {
             var hit = aimHits[i];
             if (hit.distance >= distance || hit.collider.transform.IsChildOf(player.transform)) continue;
+            if (ownCraft && ownCraft.IsCrewCollider(hit.collider.transform)) continue;
+            if (DroppedWeapon.IsDroppedWeaponCollider(hit.collider)) continue;
             nearest = hit.collider;
             distance = hit.distance;
         }
 
         var target = nearest ? nearest.GetComponentInParent<Character>() : null;
         if (!target || target.IsAnig || target.team == Character.Team.None) return null;
+        if (SkatFleet.Trace(ray.origin, ray.GetPoint(distance), ownCraft, out _)) return null;
         return target.team == player.team ? Color.green : Color.red;
     }
 

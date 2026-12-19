@@ -133,6 +133,16 @@ public sealed class ShotMotionNoise : MonoBehaviour
             ResetAndRevert();
     }
 
+    public void DetachWeapon()
+    {
+        if (hasAppliedPose && weapon)
+            weapon.localPosition -= lastWeaponPosDelta;
+
+        lastWeaponPosDelta = Vector3.zero;
+        weaponKick = 0f;
+        weapon = null;
+    }
+
     void OnDisable()
     {
         ResetAndRevert();

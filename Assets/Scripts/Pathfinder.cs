@@ -1,207 +1,306 @@
-using System.Collections;
-using System.Collections.Generic;
-using UnityEngine;
 using System;
+using System.Collections;
+using Unity.Collections;
+using Unity.Jobs;
+using Unity.Mathematics;
+using UnityEngine;
+using Random = UnityEngine.Random;
 
-public class Pathfinder : MonoBehaviour
+public sealed class Pathfinder : MonoBehaviour
 {
-    [SerializeField] bool visiblePoints;
-    [SerializeField] OverlapType overlapType = OverlapType.Cube;
-    [SerializeField] int startY = 10;
-    [SerializeField] int widthMap = 32;
-    [SerializeField] int heightMap = 32;
-    [SerializeField] int pointWidth = 8;
-    [SerializeField] int pointheight = 8;
-
-    [Header("PERFORMANCE")]
-    [Tooltip("—колько точек пути перепровер€ть на пересечение с блоками за кадр")]
-    [SerializeField] int overlapChecksPerFrame = 300;
-    [Tooltip("—колько поисков пути запускать за кадр. ќстальные ждут следующих кадров")]
-    [SerializeField] int maxSearchesPerFrame = 2;
-
-    public Action onAvailable;
-
     public static Pathfinder Single;
+    public Action onAvailable;
+    public NavigationSettings Settings { get; private set; }
+    public SurfaceNavigator Navigator { get; private set; }
+    public bool Ready { get; private set; }
+    public int Completed { get; private set; }
+    public int Unreachable { get; private set; }
+    public int Pending => queue.Length + (active ? 1 : 0);
 
-    readonly List<PathRequest> requests = new List<PathRequest>();
-    readonly List<Vector3> pathBuffer = new List<Vector3>();// No Alloc
+    public struct Personality
+    {
+        public RouteStyle style;
+        public JumpHabit habit;
+        public int side;
+    }
 
-    PathGrid grid;
-    PathSearchBatch batch;
-    int overlapCheckIdx;
+    struct Report
+    {
+        public long edge;
+        public int agent;
+        public float expiry;
+    }
 
+    NativeHashMap<FixedString128Bytes, Personality> personalities;
+    NativeList<Report> reports;
+    NativeList<int> queue;
+    NativeList<float3> spawnColumns;
+    NativeReference<float3> spawnResult;
+    AIOptimizator registry;
+    int spawnFrame = -1;
+    WorldGeneratorInit world;
+    PathfinderAgent active;
+    Character destination;
+    int revision;
 
-    private void Awake()
+    void Awake()
     {
         Single = this;
-
-        grid = new PathGrid(widthMap, heightMap, startY, pointWidth, pointheight);
-        batch = new PathSearchBatch(grid, maxSearchesPerFrame);
+        personalities = new NativeHashMap<FixedString128Bytes, Personality>(32, Allocator.Persistent);
+        reports = new NativeList<Report>(64, Allocator.Persistent);
+        queue = new NativeList<int>(32, Allocator.Persistent);
+        spawnColumns = new NativeList<float3>(32, Allocator.Persistent);
+        spawnResult = new NativeReference<float3>(Allocator.Persistent);
+        Settings = Resources.Load<NavigationSettings>("NavigationSettings");
     }
 
-    private void Start()
+    void Start()
     {
-        WorldGeneratorInit.Inst.worldCreated += Init;
+        registry = FindFirstObjectByType<AIOptimizator>();
+        world = WorldGeneratorInit.Inst;
+        world.worldCreated += Init;
     }
 
-    public void Init()
+    public void Init() => StartCoroutine(Build());
+
+    IEnumerator Build()
     {
-        for (int i = 0; i < grid.count; i++)
+        if (world.heightMap > 63) throw new InvalidOperationException("Navigation supports maps up to 63 blocks tall.");
+        var nav = Navigator = new SurfaceNavigator(world.MapWidth, world.MapDepth, Settings.fineStep, Settings.adaptive);
+        world.BlockRemoved += BlockRemoved;
+        double deadline = Time.realtimeSinceStartupAsDouble + Settings.startupMilliseconds * .001;
+        foreach (var pair in world.chuncks)
         {
-            CheckOverlap(i);
+            var chunk = pair.Value;
+            if (!chunk || !chunk.blocks.IsCreated || chunk.pos.y < 0) continue;
+            new PackNavigationChunk
+            {
+                blocks = chunk.blocks,
+                solid = nav.field.solid,
+                size = chunk.size,
+                width = nav.field.width,
+                depth = nav.field.depth,
+                height = world.heightMap,
+                origin = (int3)(float3)chunk.pos
+            }.Run();
+            if (Time.realtimeSinceStartupAsDouble >= deadline)
+            {
+                yield return null;
+                deadline = Time.realtimeSinceStartupAsDouble + Settings.startupMilliseconds * .001;
+            }
         }
-
+        for (int i = 0; i < nav.field.floors.Length; i += 512)
+        {
+            nav.Sample(i, math.min(512, nav.field.floors.Length - i));
+            if (Time.realtimeSinceStartupAsDouble >= deadline)
+            {
+                yield return null;
+                deadline = Time.realtimeSinceStartupAsDouble + Settings.startupMilliseconds * .001;
+            }
+        }
+        Ready = true;
         onAvailable?.Invoke();
-
-        StartCoroutine(RecalculateOverlap());
     }
 
-    // «апрос копитс€ до LateUpdate, там все запросы кадра считаютс€ параллельно
-    public void RequestPath(PathfinderAgent agent, Vector3 targetPos)
+    public bool TrySpawnPosition(Vector3 centre, Character prefab, out Vector3 position)
     {
-        requests.Add(new PathRequest
+        if (spawnFrame != Time.frameCount)
         {
-            agent = agent,
-            agentPos = agent.transform.position,
-            targetPos = targetPos
-        });
-    }
-
-    private void LateUpdate()
-    {
-        var count = Mathf.Min(requests.Count, batch.Capacity);
-
-        for (int i = 0; i < count; i++)
-        {
-            batch.Schedule(requests[i].agentPos, requests[i].targetPos);
+            spawnColumns.Clear();
+            foreach (var other in GameManager.Single.allPlayers)
+                if (other && !other.IsAnig) spawnColumns.Add(other.transform.position);
+            spawnFrame = Time.frameCount;
         }
-
-        // ∆дЄм в этом же кадре, поэтому бот не может исчезнуть, пока дл€ него ищетс€ путь
-        batch.Complete();
-
-        for (int i = 0; i < count; i++)
+        var body = PathfinderAgent.BodyFor(prefab.GetComponent<CharacterController>(), prefab.GetComponent<MoveComponent>());
+        new BotSpawnPoints
         {
-            pathBuffer.Clear();
+            field = Navigator.field, body = body, centre = centre,
+            offset = Random.insideUnitCircle * BotSpawnPoints.Radius,
+            occupied = spawnColumns.AsArray(), result = spawnResult
+        }.Run();
+        position = spawnResult.Value;
+        if (!math.all(math.isfinite(spawnResult.Value)) || Legacy.Vehicles.SkatFleet.AboveVehicle(position)) return false;
+        // Start() registers the instance only next frame. Reserve this column now.
+        spawnColumns.Add(position);
+        return true;
+    }
 
-            var length = batch.GetPathLength(i);
-            for (int p = 0; p < length; p++)
+    public Personality Profile(string nickname)
+    {
+        FixedString128Bytes key = nickname;
+        if (!personalities.TryGetValue(key, out var p))
+        {
+            p.style = (RouteStyle)NavigationSettings.Pick(Settings.routeWeights, Random.value);
+            p.habit = (JumpHabit)NavigationSettings.Pick(Settings.jumpWeights, Random.value);
+            if (p.style == RouteStyle.Flank) p.side = Random.value < .5f ? -1 : 1;
+            personalities.Add(key, p);
+        }
+        return p;
+    }
+
+    public void Request(PathfinderAgent agent, bool urgent)
+    {
+        int id = agent.GetInstanceID();
+        if (agent == active || queue.IndexOf(id) >= 0) return;
+        if (urgent)
+        {
+            queue.InsertRangeWithBeginEnd(0, 1);
+            queue[0] = id;
+        }
+        else queue.Add(id);
+    }
+
+    public void Cancel(PathfinderAgent agent)
+    {
+        if (!queue.IsCreated) return;
+        int index = queue.IndexOf(agent.GetInstanceID());
+        if (index >= 0) queue.RemoveAt(index);
+        if (active == agent) active = null;
+    }
+
+    public void ReportBlocked(long edge, int agent)
+    {
+        if (edge == 0) return;
+        for (int i = 0; i < reports.Length; i++)
+        {
+            var report = reports[i];
+            if (report.edge != edge) continue;
+            if (report.agent != agent) Navigator.job.trouble.TryAdd(edge, 1);
+            report.expiry = Time.time + Settings.memorySeconds;
+            reports[i] = report;
+            return;
+        }
+        reports.Add(new Report { edge = edge, agent = agent, expiry = Time.time + Settings.memorySeconds });
+    }
+
+    void BlockRemoved(int x, int y, int z)
+    {
+        Navigator.RemoveBlock(x, y, z);
+        for (int i = reports.Length - 1; i >= 0; i--)
+        {
+            long key = reports[i].edge;
+            float3 a = Navigator.field.Position((int)(key >> 32)), b = Navigator.field.Position((int)key);
+            float2 p = new float2(x - .5f, z + .5f);
+            if (math.all(p >= math.min(a.xz, b.xz) - 2) && math.all(p <= math.max(a.xz, b.xz) + 2))
+                Forget(i);
+        }
+    }
+
+    void Forget(int i)
+    {
+        Navigator.job.trouble.Remove(reports[i].edge);
+        reports.RemoveAt(i);
+    }
+
+    void LateUpdate()
+    {
+        if (!Ready || Time.deltaTime <= 0 || GameManager.IsGameplayInputBlocked) return;
+        double deadline = Time.realtimeSinceStartupAsDouble + Settings.milliseconds * .001;
+        for (int i = reports.Length - 1; i >= 0; i--) if (reports[i].expiry <= Time.time) Forget(i);
+        while (Navigator.DirtyCount > 0)
+        {
+            Navigator.Refresh(24);
+            if (Time.realtimeSinceStartupAsDouble >= deadline) return;
+        }
+        int completed = 0;
+        do
+        {
+            if (active && (!active.WantsPath || active.target != destination))
             {
-                pathBuffer.Add(batch.GetPathPoint(i, p));
+                active.CancelRequest();
+                active = null;
             }
-
-            requests[i].agent.SetPath(pathBuffer);
-        }
-
-        requests.RemoveRange(0, count);
-        batch.Clear();
-    }
-
-    // ѕерепровер€ем точки по кругу понемногу каждый кадр,
-    // чтобы разрушенные блоки открывали проходы, а новые закрывали
-    IEnumerator RecalculateOverlap()
-    {
-        while (true)
-        {
-            for (int i = 0; i < overlapChecksPerFrame; i++)
+            if (!active)
             {
-                CheckOverlap(overlapCheckIdx);
-                overlapCheckIdx = (overlapCheckIdx + 1) % grid.count;
-            }
-
-            yield return null;
-        }
-    }
-
-    void CheckOverlap(int index)
-    {
-        var pos = grid.GetPosition(index);
-        var length = (pointheight / 2) - 1;
-
-        grid.SetSolid(index, IsOverlap(pos, length));
-    }
-
-    bool IsOverlap(Vector3 pos, int length)
-    {
-        switch (overlapType)
-        {
-            case OverlapType.Sphere:
-
-                return !IsEmptyBlock(pos + (Vector3.right * length))
-                    || !IsEmptyBlock(pos + (Vector3.left * length))
-                    || !IsEmptyBlock(pos + (Vector3.forward * length))
-                    || !IsEmptyBlock(pos + (Vector3.back * length))
-                    || !IsEmptyBlock(pos + (Vector3.up * length))
-                    || !IsEmptyBlock(pos + (Vector3.down * length));
-
-            case OverlapType.Cube:
-
-                // ѕровер€ем углы куба “очки ѕути, и если хот€ бы
-                // в одном есть блок, то помечаем еЄ как зан€тую
-                for (int x = -length; x <= length; x += length * 2)
+                if (queue.Length == 0) return;
+                var agent = registry.Resolve(queue[0]);
+                queue.RemoveAt(0);
+                if (!agent) continue;
+                if (!agent.CanBeginSearch)
                 {
-                    for (int y = -length; y <= length; y += length * 2)
+                    agent.CancelRequest();
+                    continue;
+                }
+                active = agent;
+                destination = agent.target;
+                revision = Navigator.Revision;
+                Navigator.Begin(agent.Query(), agent.Team, agent.RouteBuffer);
+            }
+            var state = Navigator.Advance(Settings.expansionsPerSlice);
+            if (state == RouteState.Running) continue;
+            var recipient = active;
+            active = null;
+            completed++;
+            Completed++;
+            if (state == RouteState.Unreachable) Unreachable++;
+            recipient.Receive(state, revision);
+        } while (completed < Settings.searchesPerFrame && Time.realtimeSinceStartupAsDouble < deadline);
+    }
+
+    void OnDestroy()
+    {
+        Ready = false;
+        if (world)
+        {
+            world.worldCreated -= Init;
+            world.BlockRemoved -= BlockRemoved;
+        }
+        if (personalities.IsCreated) personalities.Dispose();
+        if (reports.IsCreated) reports.Dispose();
+        if (queue.IsCreated) queue.Dispose();
+        if (spawnColumns.IsCreated) spawnColumns.Dispose();
+        if (spawnResult.IsCreated) spawnResult.Dispose();
+        Navigator?.Dispose();
+        Navigator = null;
+        if (Single == this) Single = null;
+    }
+
+#if UNITY_EDITOR
+    void OnDrawGizmos()
+    {
+        if (!Ready || !Settings || !Camera.current) return;
+        var s=Settings;
+        if (!(s.drawNodes || s.drawTraffic || s.drawBlocked || s.drawWalk || s.drawJump || s.drawDrop)) return;
+        var f=Navigator.field;
+        float3 cameraPos=Camera.current.transform.position;
+        var body=Navigator.job.query.body;
+        for(int col=0;col<f.floors.Length;col++)
+        {
+            ulong bits=f.floors[col];
+            while(bits!=0)
+            {
+                int id=col*64+math.tzcnt(bits);
+                bits &= bits-1;
+                float3 p=f.Position(id);
+                if(math.distancesq(p,cameraPos)>s.drawRadius*s.drawRadius) continue;
+                int load=s.drawTraffic ? Navigator.Load(id) : 0;
+                if(s.drawNodes || load>0)
+                {
+                    Gizmos.color=load>0 ? Color.magenta : Color.green;
+                    Gizmos.DrawSphere(p,.16f+.08f*load);
+                }
+                if (body.speed<=0 || !(s.drawBlocked || s.drawWalk || s.drawJump || s.drawDrop)) continue;
+                for(int d=0;d<16;d++)
+                {
+                    int2 cell=f.Cell(col)+RouteSearchJob.Direction(d);
+                    if(!f.Inside(cell)) continue;
+                    int other=f.Index(cell.x,cell.y);
+                    ulong levels=f.floors[other];
+                    while(levels!=0)
                     {
-                        for (int z = -length; z <= length; z += length * 2)
-                        {
-                            if (!IsEmptyBlock(pos + new Vector3(x, y, z)))
-                                return true;
-                        }
+                        float3 q=f.Position(other*64+math.tzcnt(levels));
+                        levels &= levels-1;
+                        var kind=f.Transition(p,q,body);
+                        if (kind==Passage.Walk && s.drawWalk) Gizmos.color=Color.blue;
+                        else if (kind==Passage.Jump && s.drawJump) Gizmos.color=Color.yellow;
+                        else if (kind==Passage.Drop && s.drawDrop) Gizmos.color=new Color(1,.45f,0);
+                        else if (kind==Passage.Blocked && s.drawBlocked) Gizmos.color=Color.red;
+                        else continue;
+                        Gizmos.DrawLine(p,math.lerp(p,q,.48f));
                     }
                 }
-
-                return false;
-        }
-
-        throw new ArgumentOutOfRangeException(nameof(overlapType), overlapType, null);
-    }
-
-    bool IsEmptyBlock(Vector3 globalPos)
-    {
-        var chunck = WorldGeneratorInit.Inst.GetChunck(globalPos);
-        if (!chunck || !chunck.blocks.IsCreated)
-            return true;
-
-        var localblockPos = globalPos - chunck.pos;
-        int xIdx = Mathf.FloorToInt(localblockPos.x);
-        int yIdx = Mathf.FloorToInt(localblockPos.y);
-        int zIdx = Mathf.FloorToInt(localblockPos.z);
-        if (xIdx < 0 || xIdx >= chunck.size || yIdx < 0 || yIdx >= chunck.size || zIdx < 0 || zIdx >= chunck.size)
-            return true;
-
-        return chunck.GetBlock(xIdx, yIdx, zIdx) == 0;
-    }
-
-    private void OnDrawGizmos()
-    {
-        if (!visiblePoints || !Application.isPlaying)
-            return;
-
-        Gizmos.color = Color.green;
-        var size = new Vector3(pointWidth, pointheight, pointWidth) * 0.15f;
-        for (int i = 0; i < grid.count; i++)
-        {
-            if (grid.IsAvailable(i))
-            {
-                Gizmos.DrawCube(grid.GetPosition(i), size);
             }
         }
     }
-
-    private void OnDestroy()
-    {
-        batch.Dispose();
-        grid.Dispose();
-    }
-
-    struct PathRequest
-    {
-        public PathfinderAgent agent;
-        public Vector3 agentPos;
-        public Vector3 targetPos;
-    }
-
-    public enum OverlapType
-    {
-        Sphere, Cube
-    }
+#endif
 }

@@ -11,6 +11,8 @@ public class GameManager : MonoBehaviour
     [SerializeField] Character aiNoobPrefab;
     [SerializeField] Transform spawnPointOne;
     [SerializeField] Transform spawnPointTwo;
+    [SerializeField] Transform teamOneBotsParent;
+    [SerializeField] Transform teamTwoBotsParent;
     [SerializeField] Pathfinder pathfinder;
     [SerializeField] ChooseTeamLogic chooseTeamLogic;
 
@@ -60,6 +62,9 @@ public class GameManager : MonoBehaviour
     private float timeScaleBeforeSettings;
     private bool resumeFreeFly;
     private CursorLockMode gameplayCursorMode;
+    private GameObject bakedTemplatesContainer;
+    private Character bakedTeamOneBotPrefab;
+    private Mesh bakedTeamOneBotMesh;
 
     private void Awake()
     {
@@ -77,6 +82,8 @@ public class GameManager : MonoBehaviour
 
         annigedCounter.Add(Character.Team.One, 0);
         annigedCounter.Add(Character.Team.Two, 0);
+        EnsureBotParents();
+        BakeBotTemplates();
 
         marinePlayer.gameObject.SetActive(false);
         noobPlayer.gameObject.SetActive(false);
@@ -203,31 +210,23 @@ public class GameManager : MonoBehaviour
         {
             for (int i = 0; i < teamSize; i++)
             {
-                Character prefab = null;
+                if (!TryGetBotSpawnSetup(team, out var prefab, out var fallbackSpawnPoint))
+                    yield break;
 
-                switch (team)
+                var targetSpawnPoint = spawnPoint ? spawnPoint : fallbackSpawnPoint;
+                if (!pathfinder)
+                    yield break;
+
+                Vector3 pos;
+                while (!pathfinder.TrySpawnPosition(targetSpawnPoint.position, prefab, out pos))
                 {
-                    case Character.Team.Two:
-                        prefab = aiNoobPrefab;
-                        break;
-
-                    case Character.Team.One:
-                        prefab = aiCharacterPrefab;
-                        break;
+                    yield return new WaitForSeconds(.2f);
+                    if (!pathfinder)
+                        yield break;
                 }
 
                 var nickname = $"Игрочелик_{charactersProgressData.Count}";
-                //var nickname = $"Игрочелик_{Random.Range(0, 15)}{Random.Range(0, 15)}";
-                //while (charactersProgressData.ContainsKey(nickname))
-                //{
-                //    nickname = $"Игрочелик_{Random.Range(0, 15)}{Random.Range(0, 15)}";
-                //}
-                var randomOffset = Random.insideUnitCircle * 18f;
-                var pos = spawnPoint.position + new Vector3(randomOffset.x, 0, randomOffset.y);
-                var ai = Instantiate(prefab, pos, Quaternion.identity);
-                ai.team = team;
-                ai.onAnnig += AI_Anniged;
-                ai.nickname = nickname;
+                SpawnBot(prefab, pos, team, nickname);
                 charactersProgressData.Add(nickname, new CharacterProgressData(nickname));
 
                 yield return null;
@@ -254,49 +253,122 @@ public class GameManager : MonoBehaviour
     {
         allPlayers.Remove(character);
 
+        var team = character.team;
+        if (team != Character.Team.One && team != Character.Team.Two)
+            return;
+
+        string nickname = character.nickname;
         StartCoroutine(Delay());
 
         IEnumerator Delay()
         {
             yield return new WaitForSeconds(respawnDelay);
 
-            Respawn(character);
+            while (!TryRespawn(team, nickname)) yield return new WaitForSeconds(.2f);
         }
     }
 
-    void Respawn(Character character)
+    bool TryRespawn(Character.Team team, string nickname)
     {
-        Character prefab = null;
-        var team = character.team;
+        if (!TryGetBotSpawnSetup(team, out var prefab, out var spawnPoint))
+            return false;
 
+        if (!pathfinder || !pathfinder.TrySpawnPosition(spawnPoint.position, prefab, out var pos))
+            return false;
+
+        SpawnBot(prefab, pos, team, nickname);
+        return true;
+    }
+
+    private void EnsureBotParents()
+    {
+        GetBotParent(Character.Team.One);
+        GetBotParent(Character.Team.Two);
+    }
+
+    private Transform GetBotParent(Character.Team team)
+    {
         switch (team)
         {
+            case Character.Team.One:
+                if (!teamOneBotsParent)
+                    teamOneBotsParent = CreateBotParent("Bots Team One");
+                return teamOneBotsParent;
+
+            case Character.Team.Two:
+                if (!teamTwoBotsParent)
+                    teamTwoBotsParent = CreateBotParent("Bots Team Two");
+                return teamTwoBotsParent;
+
+            default:
+                return null;
+        }
+    }
+
+    private Transform CreateBotParent(string objectName)
+    {
+        var parentObject = new GameObject(objectName);
+        if (gameObject.scene.IsValid() && parentObject.scene != gameObject.scene)
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(parentObject, gameObject.scene);
+        return parentObject.transform;
+    }
+
+    private void BakeBotTemplates()
+    {
+        if (!aiCharacterPrefab || bakedTeamOneBotPrefab)
+            return;
+
+        if (!bakedTemplatesContainer)
+        {
+            bakedTemplatesContainer = new GameObject("Baked Bot Templates");
+            bakedTemplatesContainer.SetActive(false);
+            if (gameObject.scene.IsValid() && bakedTemplatesContainer.scene != gameObject.scene)
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(bakedTemplatesContainer, gameObject.scene);
+        }
+
+        if (SkinnedMeshCombiner.TryBakePrefab(
+                aiCharacterPrefab,
+                bakedTemplatesContainer.transform,
+                out bakedTeamOneBotPrefab,
+                out bakedTeamOneBotMesh))
+        {
+            return;
+        }
+
+        Destroy(bakedTemplatesContainer);
+        bakedTemplatesContainer = null;
+    }
+
+    private bool TryGetBotSpawnSetup(Character.Team team, out Character prefab, out Transform spawnPoint)
+    {
+        switch (team)
+        {
+            case Character.Team.One:
+                prefab = bakedTeamOneBotPrefab ? bakedTeamOneBotPrefab : aiCharacterPrefab;
+                spawnPoint = spawnPointOne;
+                return prefab != null && spawnPoint != null;
+
             case Character.Team.Two:
                 prefab = aiNoobPrefab;
-                break;
+                spawnPoint = spawnPointTwo;
+                return prefab != null && spawnPoint != null;
 
-            case Character.Team.One:
-                prefab = aiCharacterPrefab;
-                break;
+            default:
+                prefab = null;
+                spawnPoint = null;
+                return false;
         }
+    }
 
-        Transform spawnPoint;
-
-        if (team == Character.Team.One)
-        {
-            spawnPoint = spawnPointOne;
-        }
-        else
-        {
-            spawnPoint = spawnPointTwo;
-        }
-
-        var randomOffset = Random.insideUnitCircle * 18f;
-        var pos = spawnPoint.position + new Vector3(randomOffset.x, 0, randomOffset.y);
-        var ai = Instantiate(prefab, pos, Quaternion.identity);
+    private Character SpawnBot(Character prefab, Vector3 pos, Character.Team team, string nickname)
+    {
+        var ai = Instantiate(prefab, pos, Quaternion.identity, GetBotParent(team));
         ai.team = team;
         ai.onAnnig += AI_Anniged;
-        ai.nickname = character.nickname;
+        ai.nickname = nickname;
+        if (!ai.gameObject.activeSelf)
+            ai.gameObject.SetActive(true);
+        return ai;
     }
 
     private void PlayerAny_Spawned(Character character)
@@ -393,6 +465,12 @@ public class GameManager : MonoBehaviour
     {
         if (settingsMenuOpen)
             Time.timeScale = timeScaleBeforeSettings;
+        if (bakedTeamOneBotPrefab)
+            Destroy(bakedTeamOneBotPrefab.gameObject);
+        if (bakedTemplatesContainer)
+            Destroy(bakedTemplatesContainer);
+        if (bakedTeamOneBotMesh)
+            Destroy(bakedTeamOneBotMesh);
     }
 
     public static void SetCursorVisible(bool visible)

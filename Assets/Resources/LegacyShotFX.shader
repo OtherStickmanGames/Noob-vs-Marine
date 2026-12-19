@@ -67,7 +67,7 @@ Shader "Legacy/ShotFX"
                     half3 light = tint * edge * edge + core * (0.65h + tint);
                     return half4(light * a * smoothstep(0, 0.55h, i.uv.x), 0);
                 }
-                if (i.uv.z > 9.5)
+                if (i.uv.z > 9.5 && i.uv.z < 10.5)
                 {
                     half2 q = i.uv.xy;
                     half radius = length(q);
@@ -76,7 +76,7 @@ Shader "Legacy/ShotFX"
                     half3 hot = half3(1.8h, 1.45h, .77h) * core + tint * (halo * halo * 2.6h);
                     return half4(hot * a, 0);
                 }
-                if (i.uv.z > 8.5)
+                if (i.uv.z > 8.5 && i.uv.z < 9.5)
                 {
                     // White-hot centre, irregular expanding amber vapour and a short forward lobe.
                     float2 p = i.uv.xy;
@@ -98,15 +98,22 @@ Shader "Legacy/ShotFX"
                 if (i.uv.z > 6.5)
                 {
                     // Four pre-integrated volumes. RGB hold opacity, scattered light and depth.
-                    half age = saturate(i.uv.z - 7.0);
-                    float index = min(3.0, floor(tint.b * 4));
+                    bool impact = i.uv.z > 10.5;
+                    half age = saturate(i.uv.z - (impact ? 11.0 : 7.0));
+                    float index = min(3.0, floor((impact ? i.uv.w : tint.b) * 4));
                     float2 tile = float2(frac(index * .5), floor(index * .5) * .5);
                     float2 q = i.uv.xy;
                     half3 vol = SAMPLE_TEXTURE2D(_Volume, sampler_Volume, tile + .25 + q * .248).rgb;
                     a *= (1 - smoothstep(.23h, .99h, age)) * (1 - smoothstep(.72h, .99h, dot(q,q)));
                     half3 light = half3(.13h,.11h,.10h) * vol.r + half3(.76h,.74h,.71h) * vol.g
                         + half3(.14h,.13h,.12h) * vol.b;
-                    if (tint.r < .5h)
+                    if (impact)
+                    {
+                        half flash = 1 - smoothstep(.02h, .28h, age);
+                        light = tint * (.19h * vol.r + .94h * vol.g + .17h * vol.b
+                            + .72h * flash * vol.g);
+                    }
+                    else if (tint.r < .5h)
                     {
                         half heat = 1 - smoothstep(.04h, .39h, age);
                         light = half3(.065h,.042h,.026h) * vol.r + half3(.67h,.52h,.38h) * vol.g

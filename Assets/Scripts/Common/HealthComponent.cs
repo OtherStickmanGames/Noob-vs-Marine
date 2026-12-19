@@ -10,6 +10,7 @@ public class HealthComponent : MonoBehaviour
 
     public Action<HealthComponent, Character> valueChanged;
     public Character LastDamager { get; set; }
+    public CharacterDeathInfo LastDamageInfo { get; set; }
 
     public void Init(float maxHealth)
     {

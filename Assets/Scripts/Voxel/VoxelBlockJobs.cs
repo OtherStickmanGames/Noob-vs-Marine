@@ -25,6 +25,10 @@ namespace Legacy.Voxel
     {
         public float solidHeight;
         public byte blockKind;
+        // The three padding bytes store the conifer profile on winter maps.
+        public byte rootY;
+        public byte treeHeight;
+        public byte branchDistance;
     }
 
     /// <summary>
@@ -81,8 +85,23 @@ namespace Legacy.Voxel
             if (rule.terrainStyle == (byte)MapTerrainStyle.NoVariantsGorge)
                 return NoVariantsGorgeTerrain.SampleBlock(worldX, worldY, worldZ, in rule, in columns, in mainIds, in blueIds);
 
+            if (rule.terrainStyle == (byte)MapTerrainStyle.MoonlitValley)
+                return MoonlitValleyTerrain.SampleBlock(worldX, worldY, worldZ, in rule, in columns);
+
+            if (rule.terrainStyle == (byte)MapTerrainStyle.Tomb)
+                return TombTerrain.SampleBlock(worldX, worldY, worldZ, in rule, in columns);
+
             if (rule.terrainStyle == (byte)MapTerrainStyle.RedRockCanyon)
                 return RedRockCanyonTerrain.SampleBlock(worldX, worldY, worldZ, in rule, in columns, in mainIds, in blueIds);
+
+            if (rule.terrainStyle == (byte)MapTerrainStyle.MiniPylons)
+                return MiniPylonsTerrain.SampleBlock(worldX, worldY, worldZ, in rule, in columns, in mainIds, in blueIds);
+
+            if (rule.terrainStyle == (byte)MapTerrainStyle.ColdGlacier)
+                return ColdGlacierTerrain.SampleBlock(worldX, worldY, worldZ, in rule, in columns, in mainIds, in blueIds);
+
+            if (rule.terrainStyle == (byte)MapTerrainStyle.JungleShrine)
+                return JungleShrineTerrain.SampleBlock(worldX, worldY, worldZ, in rule, in columns, in mainIds, in blueIds);
 
             if (worldY < 1)
                 return rule.bottomBlock;

@@ -28,10 +28,10 @@ namespace Legacy.Voxel
         public NativeList<Color32> colors;
 
         // Subtle face directional shading preserves blocky readability when shadows flatten faces.
-        const float ShadeTop = 1.00f;
-        const float ShadeSideX = 0.94f;
-        const float ShadeSideZ = 0.88f;
-        const float ShadeBottom = 0.72f;
+        internal const float ShadeTop = 1.00f;
+        internal const float ShadeSideX = 0.94f;
+        internal const float ShadeSideZ = 0.88f;
+        internal const float ShadeBottom = 0.72f;
 
         public void Execute()
         {
@@ -467,7 +467,7 @@ namespace Legacy.Voxel
             return 3 - ((s1 ? 1 : 0) + (s2 ? 1 : 0) + (corner ? 1 : 0));
         }
 
-        static Color32 EncodeAOColor(int aoLevel, float dirShade)
+        internal static byte ShadeCorner(int aoLevel, float dirShade)
         {
             float ao;
             switch (aoLevel)
@@ -478,7 +478,12 @@ namespace Legacy.Voxel
                 default: ao = 1.00f; break;
             }
 
-            byte val = (byte)math.clamp((int)math.round(ao * dirShade * 255f), 0, 255);
+            return (byte)math.clamp((int)math.round(ao * dirShade * 255f), 0, 255);
+        }
+
+        static Color32 EncodeAOColor(int aoLevel, float dirShade)
+        {
+            byte val = ShadeCorner(aoLevel, dirShade);
             return new Color32(val, val, val, 255);
         }
     }

@@ -31,11 +31,21 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
     public static WorldGeneratorInit Inst;
 
     public Action worldCreated;
+    public event Action<int, int, int> BlockRemoved;
+    public int MapWidth => worldRule.mapWidth;
+    public int MapDepth => worldRule.mapHeight;
+    public VoxelFoliageLayer FoliageLayer => foliageLayer;
 
+    const string MapIdxPrefKey = "mapIdx";
+    const string PrevMapIdxPrefKey = "mapPrevIdx";
+    static bool sessionMapSelected;
+
+    int activeMapIndex;
     Texture2D map;
     BlockIdSet blockSet;
     MapData activeMapData;
     readonly ConfrontationAtmosphere confrontationAtmosphere = new ConfrontationAtmosphere();
+    VoxelFoliageLayer foliageLayer;
 
     VoxelWorldRule worldRule;
     NativeArray<BlockUVS> uvLookupNative;
@@ -82,6 +92,12 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
         FrameBudget.RunPriorityWorks();
     }
 
+    private void LateUpdate()
+    {
+        // Rebuild broken foliage chunks and advance leaf shreds in the same frame as ShotFeedback.
+        foliageLayer?.Tick(Time.deltaTime);
+    }
+
     private void OnDestroy()
     {
         Shutdown();
@@ -89,9 +105,16 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
 
     public void Shutdown()
     {
+        if (Inst == this) Legacy.Vehicles.SkatFleet.Shutdown();
         CompletePendingStartupBake();
         FrameBudget.Uninstall();
         confrontationAtmosphere.Restore();
+
+        if (foliageLayer != null)
+        {
+            foliageLayer.Dispose();
+            foliageLayer = null;
+        }
 
         if (meshQueue != null)
         {
@@ -115,9 +138,15 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
 
     public void Init()
     {
+        Legacy.Vehicles.SkatFleet.Shutdown();
         CompletePendingStartupBake();
         DisposeNativeResources();
         DropedBlockGenerator.ClearMeshCache();
+        if (foliageLayer != null)
+        {
+            foliageLayer.Dispose();
+            foliageLayer = null;
+        }
         if (meshQueue != null)
         {
             meshQueue.Dispose();
@@ -146,11 +175,18 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
         };
         var otherWorks = new[]
         {
-            new FrameWork("WorldBuildChunks", CreateChunkPack)
+            new FrameWork("WorldBuildChunks", CreateChunkPack),
+            new FrameWork("FoliageBuildChunks", BuildFoliagePack)
         };
 
         FrameBudget.TargetMs = startupFrameBudgetMs;
         FrameBudget.Install(priorityWorks, otherWorks);
+    }
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetSessionMapState()
+    {
+        sessionMapSelected = false;
     }
 
     bool InitMap()
@@ -158,11 +194,20 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
         if (maps == null || maps.Length == 0)
             return false;
 
+        if (Application.isPlaying && !sessionMapSelected)
+        {
+            if (IsEditorPreviewActive)
+                sessionMapSelected = true;
+            else if (AdvanceMap(maps) < 0)
+                return false;
+        }
+
         int safeIdx = Mathf.Clamp(MapIdx, 0, maps.Length - 1);
         var mapData = maps[safeIdx];
-        if (mapData == null || mapData.map == null)
+        if (!IsValidMap(mapData))
             return false;
 
+        activeMapIndex = safeIdx;
         activeMapData = mapData;
         map = mapData.map;
         blockSet = mapData.blockSet ?? new BlockIdSet();
@@ -198,7 +243,7 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
 
         int totalColumns = mapWidth * mapHeight;
         mapColumnsNative = new NativeArray<MapColumnData>(totalColumns, Allocator.Persistent);
-        uint seed = 0x9E3779B9u ^ (uint)Mathf.Max(0, MapIdx);
+        uint seed = 0x9E3779B9u ^ (uint)Mathf.Max(0, activeMapIndex);
         MapTerrainStyle resolvedStyle = ResolveTerrainStyle(activeMapData);
 
         if (resolvedStyle == MapTerrainStyle.DesertCanyonConfrontation)
@@ -223,9 +268,66 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
                 columns = mapColumnsNative
             }.Schedule(totalColumns, 256).Complete();
         }
+        else if (resolvedStyle == MapTerrainStyle.MoonlitValley)
+        {
+            new PrepareMoonlitValleyColumnsJob
+            {
+                mapWidth = mapWidth,
+                seed = seed,
+                columns = mapColumnsNative
+            }.Schedule(totalColumns, 256).Complete();
+        }
+        else if (resolvedStyle == MapTerrainStyle.Tomb)
+        {
+            new PrepareTombColumnsJob
+            {
+                mapWidth = mapWidth,
+                seed = seed,
+                columns = mapColumnsNative
+            }.Schedule(totalColumns, 256).Complete();
+        }
         else if (resolvedStyle == MapTerrainStyle.RedRockCanyon)
         {
             new PrepareRedRockCanyonColumnsJob
+            {
+                mapWidth = mapWidth,
+                mapHeight = mapHeight,
+                heightMap = heightMap,
+                seed = seed,
+                columns = mapColumnsNative
+            }.Schedule(totalColumns, 256).Complete();
+        }
+        else if (resolvedStyle == MapTerrainStyle.MiniPylons)
+        {
+            new PrepareMiniPylonsColumnsJob
+            {
+                mapWidth = mapWidth,
+                mapHeight = mapHeight,
+                heightMap = heightMap,
+                seed = seed,
+                columns = mapColumnsNative
+            }.Schedule(totalColumns, 256).Complete();
+        }
+        else if (resolvedStyle == MapTerrainStyle.ColdGlacier)
+        {
+            Color32[] pixels = map.GetPixels32();
+            var rawPixels = new NativeArray<Color32>(pixels.Length, Allocator.TempJob);
+            rawPixels.CopyFrom(pixels);
+
+            new PrepareColdGlacierColumnsJob
+            {
+                mapPixels = rawPixels,
+                mapWidth = mapWidth,
+                mapHeight = mapHeight,
+                heightMap = heightMap,
+                seed = seed,
+                columns = mapColumnsNative
+            }.Schedule(totalColumns, 256).Complete();
+            rawPixels.Dispose();
+        }
+        else if (resolvedStyle == MapTerrainStyle.JungleShrine)
+        {
+            new PrepareJungleShrineColumnsJob
             {
                 mapWidth = mapWidth,
                 mapHeight = mapHeight,
@@ -462,8 +564,22 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
         worldReady = true;
         FrameBudget.TargetMs = runtimeFrameBudgetMs;
 
+        MapTerrainStyle resolvedStyle = ResolveTerrainStyle(activeMapData);
+        if (VoxelFoliageLayer.SupportsStyle(resolvedStyle))
+        {
+            foliageLayer = new VoxelFoliageLayer(this, transform, resolvedStyle, size, worldRule.seed);
+            // Only queues candidate chunk coordinates (<1 ms); Burst jobs stream smoothly inside FrameBudget.
+            foliageLayer.BeginBuildAll(worldRule.mapWidth, worldRule.mapHeight, heightMap);
+        }
+
+        Legacy.Vehicles.SkatFleet.Install(this, activeMapData, resolvedStyle);
         worldCreated?.Invoke();
         EventsHolder.onWorldGenerated?.Invoke();
+    }
+
+    bool BuildFoliagePack()
+    {
+        return foliageLayer != null && foliageLayer.BuildNextChunk();
     }
 
     public bool TryGetChunk(int3 key, out Chunck chunk)
@@ -545,30 +661,37 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
             immediateDirtyKeys.Clear();
 
         int radiusSq = radius * radius;
-
-        for (int xRange = -radius; xRange <= radius; xRange++)
+        foliageLayer?.BeginBlast(center);
+        try
         {
-            int xSq = xRange * xRange;
-            for (int yRange = -radius; yRange <= radius; yRange++)
+            for (int xRange = -radius; xRange <= radius; xRange++)
             {
-                int xySq = xSq + (yRange * yRange);
-                if (xySq > radiusSq)
-                    continue;
-
-                for (int zRange = -radius; zRange <= radius; zRange++)
+                int xSq = xRange * xRange;
+                for (int yRange = -radius; yRange <= radius; yRange++)
                 {
-                    if (xySq + (zRange * zRange) > radiusSq)
+                    int xySq = xSq + (yRange * yRange);
+                    if (xySq > radiusSq)
                         continue;
 
-                    int wy = Mathf.FloorToInt(center.y + yRange);
-                    if (wy < 1)
-                        continue;
+                    for (int zRange = -radius; zRange <= radius; zRange++)
+                    {
+                        if (xySq + (zRange * zRange) > radiusSq)
+                            continue;
 
-                    int wx = Mathf.FloorToInt(center.x + xRange);
-                    int wz = Mathf.FloorToInt(center.z + zRange);
-                    ApplyBlockDestructionAt(wx, wy, wz, destroyedBlocks, rebuildImmediate);
+                        int wy = Mathf.FloorToInt(center.y + yRange);
+                        if (wy < 1)
+                            continue;
+
+                        int wx = Mathf.FloorToInt(center.x + xRange);
+                        int wz = Mathf.FloorToInt(center.z + zRange);
+                        ApplyBlockDestructionAt(wx, wy, wz, destroyedBlocks, rebuildImmediate);
+                    }
                 }
             }
+        }
+        finally
+        {
+            foliageLayer?.EndBlast();
         }
 
         if (rebuildImmediate)
@@ -584,26 +707,33 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
             immediateDirtyKeys.Clear();
 
         int radiusSq = radius * radius;
-
-        for (int xRange = -radius; xRange <= radius; xRange++)
+        foliageLayer?.BeginBlast(center);
+        try
         {
-            int xSq = xRange * xRange;
-            for (int zRange = -radius; zRange <= radius; zRange++)
+            for (int xRange = -radius; xRange <= radius; xRange++)
             {
-                if (xSq + (zRange * zRange) > radiusSq)
-                    continue;
-
-                for (int yRange = -height; yRange <= height; yRange++)
+                int xSq = xRange * xRange;
+                for (int zRange = -radius; zRange <= radius; zRange++)
                 {
-                    int wy = Mathf.FloorToInt(center.y + yRange);
-                    if (wy < 1)
+                    if (xSq + (zRange * zRange) > radiusSq)
                         continue;
 
-                    int wx = Mathf.FloorToInt(center.x + xRange);
-                    int wz = Mathf.FloorToInt(center.z + zRange);
-                    ApplyBlockDestructionAt(wx, wy, wz, destroyedBlocks, rebuildImmediate);
+                    for (int yRange = -height; yRange <= height; yRange++)
+                    {
+                        int wy = Mathf.FloorToInt(center.y + yRange);
+                        if (wy < 1)
+                            continue;
+
+                        int wx = Mathf.FloorToInt(center.x + xRange);
+                        int wz = Mathf.FloorToInt(center.z + zRange);
+                        ApplyBlockDestructionAt(wx, wy, wz, destroyedBlocks, rebuildImmediate);
+                    }
                 }
             }
+        }
+        finally
+        {
+            foliageLayer?.EndBlast();
         }
 
         if (rebuildImmediate)
@@ -638,6 +768,7 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
         });
 
         chunck.SetBlock(xLocal, yLocal, zLocal, 0);
+        BlockRemoved?.Invoke(blockPosX, wy, wz);
 
         if (rebuildImmediate)
         {
@@ -803,6 +934,15 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
         if (string.Equals(mapData.name, "\u041A\u0430\u043D\u044C\u043E\u043D", StringComparison.OrdinalIgnoreCase))
             return MapTerrainStyle.RedRockCanyon;
 
+        if (string.Equals(mapData.name, "\u041C\u0438\u043D\u0438 \u041F\u0438\u043B\u043E\u043D\u044B", StringComparison.OrdinalIgnoreCase))
+            return MapTerrainStyle.MiniPylons;
+
+        if (string.Equals(mapData.name, "\u0425\u043E\u043B\u043E\u0434", StringComparison.OrdinalIgnoreCase))
+            return MapTerrainStyle.ColdGlacier;
+
+        if (string.Equals(mapData.name, "\u0417\u0430\u0431\u044B\u0442\u043E\u0435 \u0441\u0432\u044F\u0442\u0438\u043B\u0438\u0449\u0435", StringComparison.OrdinalIgnoreCase))
+            return MapTerrainStyle.JungleShrine;
+
         return MapTerrainStyle.HeightmapDefault;
     }
 
@@ -811,6 +951,8 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
     {
         public string name;
         public MapTerrainStyle terrainStyle = MapTerrainStyle.HeightmapDefault;
+        [Range(1, 3), Tooltip("Машин на команду. При двух или трёх одна машина появляется у пехоты.")]
+        public int vehiclesPerTeam = 1;
         public Texture2D map;
         public Transform spawnTeamOne;
         public Transform spawnTeamTwo;
@@ -827,20 +969,150 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
         public BlockID[] bluePixelBlocks;
     }
 
+#if UNITY_EDITOR
+    // SessionState survives the domain reload on entering Play Mode.
+    public static int EditorMapIndex
+    {
+        get => UnityEditor.SessionState.GetInt("Legacy.PlayMode.MapIndex", -1);
+        set => UnityEditor.SessionState.SetInt("Legacy.PlayMode.MapIndex", value);
+    }
+
+    public static int EditorPrevMapIndex
+    {
+        get => UnityEditor.SessionState.GetInt("Legacy.PlayMode.PrevMapIndex", -1);
+        set => UnityEditor.SessionState.SetInt("Legacy.PlayMode.PrevMapIndex", value);
+    }
+
+    static bool IsEditorPreviewActive => Application.isPlaying && EditorMapIndex >= 0;
+#else
+    static bool IsEditorPreviewActive => false;
+#endif
+
     public static int MapIdx
     {
         get
         {
-            if (PlayerPrefs.HasKey("mapIdx"))
-                return PlayerPrefs.GetInt("mapIdx");
+#if UNITY_EDITOR
+            if (IsEditorPreviewActive)
+                return EditorMapIndex;
+#endif
+            if (PlayerPrefs.HasKey(MapIdxPrefKey))
+                return PlayerPrefs.GetInt(MapIdxPrefKey);
             return 0;
         }
         set
         {
-            PlayerPrefs.SetInt("mapIdx", value);
+#if UNITY_EDITOR
+            // "Play again" advances the preview rotation without changing the save.
+            if (IsEditorPreviewActive)
+            {
+                EditorMapIndex = value;
+                return;
+            }
+#endif
+            PlayerPrefs.SetInt(MapIdxPrefKey, value);
             PlayerPrefs.Save();
         }
     }
+
+    /// <summary>
+    /// Selects and saves a random playable map without repeating either of the two most recent maps.
+    /// </summary>
+    public static int AdvanceMap(MapData[] availableMaps)
+    {
+        if (availableMaps == null || availableMaps.Length == 0)
+            return -1;
+
+#if UNITY_EDITOR
+        if (IsEditorPreviewActive)
+            return AdvanceWithHistory(availableMaps, EditorMapIndex, EditorPrevMapIndex, (next, prev) =>
+            {
+                EditorPrevMapIndex = prev;
+                EditorMapIndex = next;
+            });
+#endif
+
+        int currentSaved = PlayerPrefs.HasKey(MapIdxPrefKey) ? PlayerPrefs.GetInt(MapIdxPrefKey) : -1;
+        int previousSaved = PlayerPrefs.GetInt(PrevMapIdxPrefKey, -1);
+        return AdvanceWithHistory(availableMaps, currentSaved, previousSaved, (next, prev) =>
+        {
+            PlayerPrefs.SetInt(PrevMapIdxPrefKey, prev);
+            PlayerPrefs.SetInt(MapIdxPrefKey, next);
+            PlayerPrefs.Save();
+        });
+    }
+
+    static int AdvanceWithHistory(MapData[] availableMaps, int currentRaw, int previousRaw, Action<int, int> save)
+    {
+        int current = IsValidIndex(availableMaps, currentRaw) ? currentRaw : -1;
+        int previous = IsValidIndex(availableMaps, previousRaw) ? previousRaw : -1;
+        int next = PickRandomMapIndex(availableMaps, current, previous);
+        if (next < 0)
+            return -1;
+
+        save(next, current);
+        sessionMapSelected = true;
+        return next;
+    }
+
+    /// <summary>
+    /// Picks a random valid map index avoiding <paramref name="previousOne"/> and <paramref name="previousTwo"/> when possible.
+    /// </summary>
+    public static int PickRandomMapIndex(
+        MapData[] availableMaps,
+        int previousOne,
+        int previousTwo,
+        Func<int, int> nextRandom = null)
+    {
+        if (availableMaps == null || availableMaps.Length == 0)
+            return -1;
+
+        nextRandom ??= count => UnityEngine.Random.Range(0, count);
+
+        int chosen = PickNthEligible(availableMaps, previousOne, previousTwo, nextRandom);
+        if (chosen >= 0)
+            return chosen;
+
+        // With only two valid maps, fall back to avoiding an immediate back-to-back repeat.
+        chosen = PickNthEligible(availableMaps, previousOne, -1, nextRandom);
+        if (chosen >= 0)
+            return chosen;
+
+        return PickNthEligible(availableMaps, -1, -1, nextRandom);
+    }
+
+    static int PickNthEligible(MapData[] availableMaps, int avoidA, int avoidB, Func<int, int> nextRandom)
+    {
+        int eligibleCount = 0;
+        for (int i = 0; i < availableMaps.Length; i++)
+        {
+            if (IsValidMap(availableMaps[i]) && i != avoidA && i != avoidB)
+                eligibleCount++;
+        }
+
+        if (eligibleCount == 0)
+            return -1;
+
+        int choice = Mathf.Clamp(nextRandom(eligibleCount), 0, eligibleCount - 1);
+        int seen = 0;
+        for (int i = 0; i < availableMaps.Length; i++)
+        {
+            if (!IsValidMap(availableMaps[i]) || i == avoidA || i == avoidB)
+                continue;
+
+            if (seen == choice)
+                return i;
+
+            seen++;
+        }
+
+        return -1;
+    }
+
+    static bool IsValidMap(MapData mapData) => mapData != null && mapData.map != null;
+
+    static bool IsValidIndex(MapData[] availableMaps, int index) =>
+        availableMaps != null && index >= 0 && index < availableMaps.Length && IsValidMap(availableMaps[index]);
 }
 
 public enum BlockSide : byte

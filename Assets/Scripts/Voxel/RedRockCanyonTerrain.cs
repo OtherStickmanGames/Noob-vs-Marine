@@ -226,6 +226,10 @@ namespace Legacy.Voxel
                 }
             }
 
+            // Steep natural cliff spurs framing both East wall-embedded temple niches so cliffs wrap tightly around their flanks.
+            ApplyCliffTempleSpur(px, pz, 303f, 156f, 14f, 41.5f + rimWaveN * 2.5f, ref h, ref zone);
+            ApplyCliffTempleSpur(px, pz, 295f, 212f, 14f, 42.0f + rimWaveN * 2.5f, ref h, ref zone);
+
             // Flat circular Spawn Oasis Alcove (SpawnOne 250,59 & mirror SpawnTwo 250,460) applied last so spawns never snag.
             int dSpawnSq = (px - ArenaCenterX) * (px - ArenaCenterX) + (pz - 59) * (pz - 59);
             if (dSpawnSq <= 676) // R = 26
@@ -268,7 +272,14 @@ namespace Legacy.Voxel
             int px = mirrored ? ((2 * ArenaCenterX) - worldX) : worldX;
             int pz = mirrored ? ((2 * ArenaCenterZ) - worldZ) : worldZ;
 
-            // 1. Above-ground 3D canyon landmarks: Central Natural Rock Arch, Timber Suspension Bridges, and Floor Boulders/Crates.
+            // 1. Half-ruined cliffside temple towers, rock-cut porticoes, and mysterious shrines (carved cavities & tall spires).
+            if (worldY >= BaseFloorY && worldY <= 48
+                && TrySampleTempleRuin(worldX, worldY, worldZ, px, pz, rule.seed, out byte templeBlock))
+            {
+                return templeBlock;
+            }
+
+            // 2. Above-ground 3D canyon landmarks: Central Natural Rock Arch, Timber Suspension Bridges, and Floor Boulders/Crates.
             if (worldY > groundY && worldY <= 34)
             {
                 byte structure = Sample3DStructures(worldX, worldY, worldZ, px, pz, groundY, col.blockKind, rule.seed);
@@ -279,8 +290,605 @@ namespace Legacy.Voxel
             if (worldY > groundY)
                 return 0;
 
-            // 2. Surface sand/gravel/rock & stratified sedimentary canyon geology.
+            // 3. Surface sand/gravel/rock & stratified sedimentary canyon geology.
             return SampleGroundAndGeology(worldX, worldY, worldZ, px, pz, groundY, col.blockKind, rule.seed);
+        }
+
+        static void ApplyCliffTempleSpur(
+            int px,
+            int pz,
+            float startX,
+            float centerZ,
+            float halfSpanZ,
+            float rimH,
+            ref float h,
+            ref byte zone)
+        {
+            float dz = math.abs(pz - centerZ);
+            if (dz >= halfSpanZ || px < startX)
+                return;
+
+            float zBlend = 1f - math.smoothstep(halfSpanZ * 0.52f, halfSpanZ, dz);
+            float xClimb = math.saturate((px - startX) / 7f);
+            float target = math.lerp(BaseFloorY, rimH, xClimb * zBlend);
+            if (target > h)
+            {
+                h = target;
+                zone = RedCanyonZone.CliffWall;
+            }
+        }
+
+        static bool TrySampleTempleRuin(
+            int worldX,
+            int y,
+            int worldZ,
+            int px,
+            int pz,
+            uint seed,
+            out byte block)
+        {
+            if (px >= 302 && px <= 319 && pz >= 149 && pz <= 163)
+                return SampleBendWatchtower(worldX, y, worldZ, px, pz, seed, out block);
+
+            if (px >= 294 && px <= 314 && pz >= 204 && pz <= 220)
+                return SampleCliffPorticoTemple(worldX, y, worldZ, px, pz, seed, out block);
+
+            if (px >= 244 && px <= 252 && pz >= 138 && pz <= 146 && y >= 27)
+                return SampleButteSummitRuin(worldX, y, worldZ, px, pz, seed, out block);
+
+            if (px >= 156 && px <= 173 && pz >= 195 && pz <= 207 && y >= ShelfY)
+                return SampleSlotTrailShrine(worldX, y, worldZ, px, pz, seed, out block);
+
+            block = 0;
+            return false;
+        }
+
+        static bool SampleBendWatchtower(int worldX, int y, int worldZ, int px, int pz, uint seed, out byte block)
+        {
+            // Threshold steps cleanly meeting the floor right in front of the recessed cliff pocket.
+            if (y == BaseFloorY)
+            {
+                if (pz < 151 || pz > 161)
+                {
+                    block = 0;
+                    return false;
+                }
+                bool rim = px == 302 || pz == 151 || pz == 161;
+                block = SampleTempleMasonry(worldX, y, worldZ, rim, false, false, seed);
+                return true;
+            }
+
+            if (pz == 149 || pz == 163)
+            {
+                // Natural cliff cheeks interlock right around the carved tower sides.
+                block = 0;
+                return false;
+            }
+
+            // Carve open a dramatic shadowed vertical alcove in front of the recessed central shaft (px=304..305, pz=152..160).
+            bool inWingPiers = pz <= 151 || pz >= 161;
+            if (!inWingPiers && px <= 305)
+            {
+                if (y == 7 && px >= 304)
+                {
+                    block = SampleTempleMasonry(worldX, y, worldZ, pz == 152 || pz == 160, false, false, seed);
+                    return true;
+                }
+                block = 0;
+                return true;
+            }
+
+            // Wing pylon piers stop at front line px >= 304, back blends cleanly into mountain strata past px=318.
+            if (px < 304 || px > 318)
+            {
+                block = 0;
+                return false;
+            }
+
+            int lx = px - 304; // 0..14 (deep inside cliff spur)
+            int lz = pz - 150; // 0..12
+            int ruinTop = 44 - ((14 - lx) + math.max(0, lz - 2)) / 2;
+            if (inWingPiers)
+                ruinTop = math.max(ruinTop, 36 + lx / 2);
+            if ((px + pz) % 3 == 0 && ruinTop < 45)
+                ruinTop += 1;
+
+            if (y > ruinTop)
+            {
+                block = 0;
+                return true;
+            }
+
+            // Eroded breach on the upper south shoulder revealing hollow gallery inside the cliff.
+            if (px <= 308 && pz >= 158 && pz <= 160 && y >= 20 && y <= 24)
+            {
+                block = 0;
+                return true;
+            }
+
+            // Lower floor & rock-cut threshold sill.
+            if (y == 7)
+            {
+                bool inner = px >= 308 && pz >= 153 && pz <= 159;
+                block = SampleTempleMasonry(worldX, y, worldZ, inner, false, false, seed);
+                return true;
+            }
+
+            // Deep lower sanctuary carved straight into cliff rock (px=308..315, pz=153..159, y=8..16).
+            if (px >= 308 && px <= 315 && pz >= 153 && pz <= 159 && y >= 8 && y <= 16)
+            {
+                if (px == 314 && pz >= 155 && pz <= 156 && y == 8)
+                {
+                    block = (byte)BlockID.TEMPLE_RUNE_OBSIDIAN;
+                    return true;
+                }
+                if (px == 314 && pz == 155 && y == 9)
+                {
+                    block = (byte)BlockID.TEMPLE_BRAZIER;
+                    return true;
+                }
+                if (px == 313 && (pz == 153 || pz == 159) && y == 10)
+                {
+                    block = (byte)BlockID.TEMPLE_BRAZIER;
+                    return true;
+                }
+
+                block = 0;
+                return true;
+            }
+
+            // Hollow middle gallery & upper belfry inside cliff shaft.
+            if (px >= 308 && px <= 314 && pz >= 153 && pz <= 159 && y >= 19 && y <= 25)
+            {
+                block = 0;
+                return true;
+            }
+            if (px >= 309 && px <= 315 && pz >= 154 && pz <= 158 && y >= 30 && y <= 37)
+            {
+                block = 0;
+                return true;
+            }
+
+            // Facade openings through recessed tower face (px=306..307).
+            bool lowerPortal = px <= 307 && pz >= 155 && pz <= 157 && y >= 8 && y <= 14;
+            bool midTwinLancets = px <= 307 && (pz == 154 || pz == 158) && y >= 19 && y <= 25;
+            bool upperSlit = px <= 308 && pz >= 155 && pz <= 157 && y >= 30 && y <= 35;
+            if (lowerPortal || midTwinLancets || upperSlit)
+            {
+                block = 0;
+                return true;
+            }
+
+            // Dark rune lintel over recessed sanctuary entrance.
+            if (px <= 307 && pz >= 155 && pz <= 157 && y == 15)
+            {
+                block = (byte)BlockID.TEMPLE_RUNE_OBSIDIAN;
+                return true;
+            }
+
+            // Subtle obsidian/gold crown relic near back crest.
+            if (px == 315 && pz == 152)
+            {
+                if (y == ruinTop)
+                {
+                    block = (byte)BlockID.TEMPLE_RUNE_OBSIDIAN;
+                    return true;
+                }
+                if (y == ruinTop - 1)
+                {
+                    block = (byte)BlockID.TEMPLE_GOLD;
+                    return true;
+                }
+            }
+
+            // Interlock outer flanks directly with natural canyon rock strata so tower grows straight from cliff wall.
+            if (px >= 312 && (pz == 150 || pz == 162) && ((px + y) % 3 == 0))
+            {
+                block = SampleCanyonStrata(worldX, y, worldZ, seed);
+                return true;
+            }
+
+            bool isPilaster = (px <= 307 && inWingPiers) || pz == 152 || pz == 160;
+            bool isCornice = y == 16 || y == 27 || y == 36;
+            bool isGold = y == 17 && px <= 307 && ((pz % 3) == 0);
+            block = SampleTempleMasonry(worldX, y, worldZ, isPilaster, isCornice, isGold, seed);
+            return true;
+        }
+
+        static bool SampleCliffPorticoTemple(int worldX, int y, int worldZ, int px, int pz, uint seed, out byte block)
+        {
+            if (y <= 7)
+            {
+                if (px > 312)
+                {
+                    block = 0;
+                    return false;
+                }
+                bool step = px == 294 || pz == 204 || pz == 220;
+                block = SampleTempleMasonry(worldX, y, worldZ, step, false, false, seed);
+                return true;
+            }
+
+            // Outer flanking walls blend into natural cliff spurs behind px=299.
+            if (pz == 204 || pz == 220)
+            {
+                if (px >= 299 || y > 23)
+                {
+                    block = 0;
+                    return false;
+                }
+                if (px >= 296)
+                {
+                    block = SampleTempleMasonry(worldX, y, worldZ, true, y == 14 || y == 20 || y == 23, false, seed);
+                    return true;
+                }
+                block = 0;
+                return false;
+            }
+
+            // Upper wall-embedded temple tower rising vertically inside the carved cliff notch (y=24..44, px=298..313, pz=206..218).
+            if (y >= 24)
+            {
+                if (px < 298 || px > 313 || pz < 206 || pz > 218)
+                {
+                    block = 0;
+                    return false;
+                }
+
+                bool upperPiers = pz <= 207 || pz >= 217;
+                if (!upperPiers && px <= 299)
+                {
+                    block = 0;
+                    return true;
+                }
+
+                int ruinMax = 44 - ((312 - math.min(px, 312)) + math.abs(pz - 213)) / 2;
+                if (upperPiers)
+                    ruinMax = math.max(ruinMax, 36 + (px - 298) / 3);
+                if (((px + pz) & 3) == 0 && ruinMax < 45)
+                    ruinMax += 1;
+
+                if (y > ruinMax)
+                {
+                    block = 0;
+                    return true;
+                }
+
+                // Hollow upper belfry & twin vertical lancet arches embedded inside the mountain face.
+                if (px >= 302 && px <= 309 && pz >= 209 && pz <= 215 && y <= 36)
+                {
+                    if (px == 307 && pz == 212 && y == 25)
+                    {
+                        block = (byte)BlockID.TEMPLE_RUNE_OBSIDIAN;
+                        return true;
+                    }
+                    if (px == 307 && pz == 212 && y == 26)
+                    {
+                        block = (byte)BlockID.TEMPLE_BRAZIER;
+                        return true;
+                    }
+                    block = 0;
+                    return true;
+                }
+
+                if (px <= 301 && (pz == 210 || pz == 214) && y >= 25 && y <= 34)
+                {
+                    block = 0;
+                    return true;
+                }
+
+                if (px == 310 && pz == 208 && y == ruinMax)
+                {
+                    block = (byte)BlockID.TEMPLE_RUNE_OBSIDIAN;
+                    return true;
+                }
+
+                if (px >= 308 && upperPiers && ((px + y) % 3 == 0))
+                {
+                    block = SampleCanyonStrata(worldX, y, worldZ, seed);
+                    return true;
+                }
+
+                block = SampleTempleMasonry(worldX, y, worldZ, upperPiers, y == 31, y == 25 && (pz & 1) == 0, seed);
+                return true;
+            }
+
+            // Carved architrave pediment (y=20..23) set flush into the cliff pocket with collapsed breach over broken column.
+            if (y >= 20)
+            {
+                if (px < 296 || px > 310)
+                {
+                    block = 0;
+                    return false;
+                }
+
+                if (px <= 299 && pz >= 208 && pz <= 212)
+                {
+                    block = 0;
+                    return true;
+                }
+
+                bool isCornice = y == 20 || y == 23;
+                bool isGold = px == 296 && y == 22 && (pz % 3 == 0);
+                block = SampleTempleMasonry(worldX, y, worldZ, y == 21, isCornice, isGold, seed);
+                return true;
+            }
+
+            // Carve rock cleanly open in front of the colonnade threshold (px=294..295, y=8..19).
+            if (px <= 295)
+            {
+                block = 0;
+                return true;
+            }
+
+            // Deep rock-cut shadowed sanctum chamber (px=298..309, pz=207..217) + recessed inner shrine niche (px=310..312, pz=210..214).
+            if (px >= 298 && px <= 309 && pz >= 207 && pz <= 217)
+            {
+                if (px == 309 && pz == 212 && y <= 12)
+                {
+                    block = y == 12 ? (byte)BlockID.TEMPLE_GOLD : (byte)BlockID.TEMPLE_RUNE_OBSIDIAN;
+                    return true;
+                }
+                if (px == 308 && pz == 212 && y <= 9)
+                {
+                    block = y == 8 ? (byte)BlockID.DESERT_DIRT_1 : (byte)BlockID.TEMPLE_BRAZIER;
+                    return true;
+                }
+                if (px == 307 && (pz == 208 || pz == 216) && y <= 9)
+                {
+                    block = y == 8 ? (byte)BlockID.DARK_DESERT_1 : (byte)BlockID.TEMPLE_BRAZIER;
+                    return true;
+                }
+
+                // Back sanctum relief pilasters (deep carved shadow bays).
+                if (px == 309 && (pz == 209 || pz == 215))
+                {
+                    block = (y % 4 == 0) ? (byte)BlockID.DARK_DESERT_1 : (byte)BlockID.DESERT_1;
+                    return true;
+                }
+
+                block = 0;
+                return true;
+            }
+
+            // Deep central mystery niche recessed further into mountain heart (px=310..312, pz=210..214, y=8..14).
+            if (px >= 310 && px <= 312 && pz >= 210 && pz <= 214 && y >= 8 && y <= 14)
+            {
+                if (px == 310 && pz == 212 && y == 14)
+                {
+                    block = (byte)BlockID.TEMPLE_BRAZIER;
+                    return true;
+                }
+                if (px <= 310 && y <= 13)
+                {
+                    block = 0;
+                    return true;
+                }
+            }
+
+            // Front rock-cut colonnade pillars aligned directly inside the cliff opening (px=296..297).
+            if (px <= 297)
+            {
+                bool col1 = pz >= 205 && pz <= 206;
+                bool col2Broken = pz >= 209 && pz <= 210 && y <= 13;
+                bool col3 = pz >= 214 && pz <= 215;
+                bool col4Weathered = pz >= 218 && pz <= 219 && y <= 18;
+                if (col1 || col2Broken || col3 || col4Weathered)
+                {
+                    bool colRim = y == 8 || y == 19;
+                    block = SampleTempleMasonry(worldX, y, worldZ, true, colRim, false, seed);
+                    return true;
+                }
+
+                block = 0;
+                return true;
+            }
+
+            if (px >= 311)
+            {
+                block = 0;
+                return false;
+            }
+
+            bool isBorder = pz == 205 || pz == 219 || px == 310;
+            block = SampleTempleMasonry(worldX, y, worldZ, isBorder, y == 14, false, seed);
+            return true;
+        }
+
+        static bool SampleButteSummitRuin(int worldX, int y, int worldZ, int px, int pz, uint seed, out byte block)
+        {
+            if (y <= 32)
+            {
+                bool rim = (y == 32) && (px == 244 || px == 252 || pz == 138 || pz == 146);
+                block = SampleTempleMasonry(worldX, y, worldZ, rim, y == 31, false, seed);
+                return true;
+            }
+
+            if (px < 245 || px > 251 || pz < 139 || pz > 145)
+            {
+                block = 0;
+                return true;
+            }
+
+            int lx = px - 245; // 0..6
+            int lz = pz - 139; // 0..6
+            int ruinMax = 43 - ((6 - lx) + (6 - lz)) / 2;
+            if (((lx + lz) & 1) == 0 && ruinMax < 44)
+                ruinMax += 1;
+
+            if (y > ruinMax)
+            {
+                block = 0;
+                return true;
+            }
+
+            bool insideShrine = lx >= 2 && lx <= 4 && lz >= 2 && lz <= 4;
+            if (insideShrine)
+            {
+                if (lx == 3 && lz == 3 && y == 33)
+                {
+                    block = (byte)BlockID.TEMPLE_RUNE_OBSIDIAN;
+                    return true;
+                }
+                if (lx == 3 && lz == 3 && y == 34)
+                {
+                    block = (byte)BlockID.TEMPLE_BRAZIER;
+                    return true;
+                }
+                block = 0;
+                return true;
+            }
+
+            bool southDoor = lz <= 1 && lx == 3 && y >= 33 && y <= 37;
+            bool slitWindow = (lx <= 1 && lz == 3 && y >= 35 && y <= 39) || (lx >= 5 && lz == 3 && y >= 36 && y <= 40);
+            if (southDoor || slitWindow)
+            {
+                block = 0;
+                return true;
+            }
+
+            if (lx == 6 && lz == 6)
+            {
+                if (y == ruinMax)
+                {
+                    block = (byte)BlockID.TEMPLE_GOLD;
+                    return true;
+                }
+                if (y == ruinMax - 1)
+                {
+                    block = (byte)BlockID.TEMPLE_RUNE_OBSIDIAN;
+                    return true;
+                }
+            }
+
+            bool corner = (lx <= 1 || lx >= 5) && (lz <= 1 || lz >= 5);
+            block = SampleTempleMasonry(worldX, y, worldZ, corner, y == 38, y == 39 && lx == 3, seed);
+            return true;
+        }
+
+        static bool SampleSlotTrailShrine(int worldX, int y, int worldZ, int px, int pz, uint seed, out byte block)
+        {
+            // Keep West Cliff Shelf walkable path (px >= 174, X=180) unobstructed.
+            if (y == ShelfY)
+            {
+                if (px >= 170 && pz >= 197 && pz <= 205)
+                {
+                    block = SampleTempleMasonry(worldX, y, worldZ, px == 173, false, false, seed);
+                    return true;
+                }
+                block = 0;
+                return false;
+            }
+
+            // Natural cliff rock flanks interlock around sides and rear (px <= 156, pz = 195 or 207).
+            if (pz == 195 || pz == 207 || px <= 156)
+            {
+                block = 0;
+                return false;
+            }
+
+            // Carve open shadow forecourt right in front of recessed central tower (px=171..173, pz=198..204).
+            bool wingPiers = pz <= 197 || pz >= 205;
+            if (!wingPiers && px >= 171)
+            {
+                block = 0;
+                return true;
+            }
+
+            if (px >= 173)
+            {
+                block = 0;
+                return false;
+            }
+
+            int ruinMax = 43 - ((px - 157) + math.abs(pz - 201)) / 2;
+            if (wingPiers)
+                ruinMax = math.max(ruinMax, 34 + (172 - px) / 2);
+            if (((px + pz) & 3) == 0 && ruinMax < 44)
+                ruinMax += 1;
+
+            if (y > ruinMax)
+            {
+                block = 0;
+                return true;
+            }
+
+            // Deep lower sanctuary carved straight into the 40-block West canyon cliff (px=160..168, pz=198..204, y=19..26).
+            if (px >= 160 && px <= 168 && pz >= 198 && pz <= 204 && y >= 19 && y <= 26)
+            {
+                if (px == 161 && pz == 201 && y == 19)
+                {
+                    block = (byte)BlockID.TEMPLE_RUNE_OBSIDIAN;
+                    return true;
+                }
+                if (px == 161 && pz == 201 && y == 20)
+                {
+                    block = (byte)BlockID.TEMPLE_BRAZIER;
+                    return true;
+                }
+                block = 0;
+                return true;
+            }
+
+            // Upper recessed cliff tower gallery inside the mountain face (px=162..168, pz=199..203, y=28..35).
+            if (px >= 162 && px <= 168 && pz >= 199 && pz <= 203 && y >= 28 && y <= 35)
+            {
+                if (px == 163 && pz == 201 && y == 28)
+                {
+                    block = (byte)BlockID.TEMPLE_RUNE_OBSIDIAN;
+                    return true;
+                }
+                if (px == 163 && pz == 201 && y == 29)
+                {
+                    block = (byte)BlockID.TEMPLE_BRAZIER;
+                    return true;
+                }
+                block = 0;
+                return true;
+            }
+
+            bool lowerPortal = px >= 169 && pz >= 200 && pz <= 202 && y >= 19 && y <= 24;
+            bool upperLancet = px >= 169 && pz == 201 && y >= 28 && y <= 34;
+            if (lowerPortal || upperLancet)
+            {
+                block = 0;
+                return true;
+            }
+
+            if (px <= 161 && wingPiers && ((px + y) % 3 == 0))
+            {
+                block = SampleCanyonStrata(worldX, y, worldZ, seed);
+                return true;
+            }
+
+            bool cornice = y == 25 || y == 36;
+            bool gold = y == 26 && (pz & 1) == 0 && px >= 169;
+            block = SampleTempleMasonry(worldX, y, worldZ, wingPiers, cornice, gold, seed);
+            return true;
+        }
+
+        static byte SampleTempleMasonry(int x, int y, int z, bool isPilaster, bool isCornice, bool isGold, uint seed)
+        {
+            if (isGold)
+                return (byte)BlockID.TEMPLE_GOLD;
+
+            // Deep canyon-carved stone cornice alternating carved frieze and dark ironstone.
+            if (isCornice)
+                return ((x + z) % 3) == 0 ? (byte)BlockID.TEMPLE_MAROON : (byte)BlockID.PYLON_FRIEZE;
+
+            // Weathered fluted pilasters: alternate chiseled rib stone with rough canyon rock so columns harmonize with cliffs.
+            if (isPilaster)
+                return ((y % 4) == 0) ? (byte)BlockID.DESERT_DIRT_2 : ((y % 3) == 0 ? (byte)BlockID.PYLON_RIB : (byte)BlockID.CANYON_CARVED);
+
+            float patch = DesertConfrontationTerrain.ValueNoise2D(x * 0.24f, (y / 2) * 0.65f + z * 0.24f, seed ^ 0x517Bu);
+            uint h = DesertConfrontationTerrain.Hash3(x, y, z, seed ^ 0x517Bu);
+            if (patch < 0.42f)
+                return (h & 3u) == 0u ? (byte)BlockID.DESERT_DIRT_2 : (byte)BlockID.CANYON_CARVED; // Rough red carved canyon rock
+            if (patch < 0.72f)
+                return (byte)BlockID.PYLON_LIMESTONE; // Weathered ancient rock courses
+            if (patch < 0.88f)
+                return (byte)BlockID.DESERT_DIRT_2;   // Fractured strata interlock
+            return (byte)BlockID.DESERT_1;
         }
 
         static float EvaluateMainSpineX(int pz)

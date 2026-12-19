@@ -82,7 +82,6 @@ public class Grenka : MonoBehaviour
     {
         //print("Áäûù!");
         
-        ShotFeedback.Instance.Explosion(transform.position);
         var clip = booms[Random.Range(0, booms.Length)];
         var boom = Pool.GetBoomSound(transform.position);
         boom.clip = clip;
@@ -94,11 +93,20 @@ public class Grenka : MonoBehaviour
         //Instantiate(explossionEffectPrefab, transform.position, Quaternion.identity);
         List<DestructedBlockData> destroyedBlocks = new List<DestructedBlockData>();
         WorldEditor.Explosion(transform.position, radius, destroyedBlocks);
-        var chars = PhysicsExplosioner.Boom(transform.position, 5);
+        ShotFeedback.Instance.Explosion(transform.position, destroyedBlocks, owner);
+        const float explosionRadius = 5f;
+        const float explosionForce = 5000f;
+        var chars = PhysicsExplosioner.Boom(transform.position, explosionRadius, explosionForce);
+        DroppedWeapon.ApplyExplosionImpulse(transform.position, explosionRadius, explosionForce);
 
         foreach (var character in chars)
         {
+            if (!character || !character.healthComponent)
+                continue;
+
             character.healthComponent.LastDamager = owner;
+            character.healthComponent.LastDamageInfo = CharacterDeathInfo.FromExplosion(
+                transform.position, explosionRadius, explosionForce);
             character.healthComponent.Value -= damage;
         }
 

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using StarterAssets;
 using UnityEngine;
 using UnityEngine.Animations.Rigging;
-using System.Linq;
 using UnityEngine.Events;
 using System;
 using Random = UnityEngine.Random;
@@ -30,6 +29,11 @@ public class Character : MonoBehaviour
 
     [Header("SHOOTING SETTINGS")]
     [SerializeField] float projectileSpeed = 100;
+
+    [Header("WEAPON DROP SETTINGS")]
+    [SerializeField, Range(0f, 1f)] float dropWeaponChance = 0.7f;
+    [SerializeField] float droppedWeaponMass = 3.5f;
+    [SerializeField] float droppedWeaponLifetime = 25f;
 
     [Space(18)]
 
@@ -62,6 +66,7 @@ public class Character : MonoBehaviour
 
     bool shoting;
     bool stunInIdle;
+    bool weaponDropped;
     int throwGrenkaTweenId;
     float fireRate;
     float timeInStun;
@@ -112,9 +117,20 @@ public class Character : MonoBehaviour
         {
             IsAnig = true;
 
+            CharacterDeathInfo deathInfo = health.LastDamageInfo;
+            health.LastDamageInfo = default;
+
+            var seat = Legacy.Vehicles.VehicleSeat.For(this);
+            bool wasInVehicle = seat != null;
+            Vector3 vehicleExitRight = wasInVehicle ? seat.transform.right : Vector3.right;
+            float vehicleExitSide = wasInVehicle ? seat.EntrySide : 1f;
+            Vector3 weaponPos = RightHandBone ? RightHandBone.position : transform.position;
+            Vector3 baseVelocity = CaptureWeaponBaseVelocity(seat, weaponPos);
+
             onAnnig?.Invoke(this, damager);
             EventsHolder.characterAnniged?.Invoke(this);
 
+            TryDropWeapon(deathInfo, baseVelocity, wasInVehicle, vehicleExitRight, vehicleExitSide);
             DisappearTimer();
         }
     }
@@ -159,12 +175,25 @@ public class Character : MonoBehaviour
             Idle();
         }
 
-        if(bodyparts[0].transform.position.y < -50 && !IsAnig)
+        if(bodyparts != null && bodyparts.Length > 0 && bodyparts[0] && bodyparts[0].transform.position.y < -50 && !IsAnig)
         {
             IsAnig = true;
 
+            var seat = Legacy.Vehicles.VehicleSeat.For(this);
+            bool wasInVehicle = seat != null;
+            Vector3 vehicleExitRight = wasInVehicle ? seat.transform.right : Vector3.right;
+            float vehicleExitSide = wasInVehicle ? seat.EntrySide : 1f;
+            Vector3 weaponPos = RightHandBone ? RightHandBone.position : transform.position;
+            Vector3 baseVelocity = CaptureWeaponBaseVelocity(seat, weaponPos);
+
             EventsHolder.characterAnniged?.Invoke(this);
 
+            TryDropWeapon(
+                CharacterDeathInfo.FromFallOutOfWorld(),
+                baseVelocity,
+                wasInVehicle,
+                vehicleExitRight,
+                vehicleExitSide);
             DisappearTimer();
         }
 
@@ -266,6 +295,9 @@ public class Character : MonoBehaviour
     // From Animation
     public void Anim_Shot()
     {
+        if (IsAnig || IsStun || shotEffect == null || shotEffect.Length == 0 || !shotEffect[0])
+            return;
+
         ShotHitCount = Physics.RaycastNonAlloc(shotRay, shotHits);
         while (ShotHitCount == shotHits.Length && shotHits.Length < 256)
         {
@@ -281,6 +313,7 @@ public class Character : MonoBehaviour
         {
             var hit = shotHits[i];
             if (hit.distance >= closest || hit.collider.transform.IsChildOf(transform)) continue;
+            if (DroppedWeapon.IsDroppedWeaponCollider(hit.collider)) continue;
             closest = hit.distance;
             direction = (hit.point - pPos).normalized;
         }
@@ -294,6 +327,80 @@ public class Character : MonoBehaviour
             p.Init(dir, this);
             onShot?.Invoke();
         }
+    }
+
+    public Transform FindWeaponRoot()
+    {
+        if (!RightHandBone || shotEffect == null || shotEffect.Length == 0 || !shotEffect[0])
+            return null;
+
+        Transform current = shotEffect[0].transform;
+        while (current && current.parent != RightHandBone)
+            current = current.parent;
+
+        return current;
+    }
+
+    Vector3 CaptureWeaponBaseVelocity(Legacy.Vehicles.VehicleSeat seat, Vector3 weaponPos)
+    {
+        if (seat && seat.TryGetComponent<Rigidbody>(out var craftBody))
+        {
+            float side = Mathf.Abs(seat.EntrySide) > 0.01f ? Mathf.Sign(seat.EntrySide) : 1f;
+            return craftBody.GetPointVelocity(weaponPos) + seat.transform.right * (side * 3f) + Vector3.up * 2f;
+        }
+
+        if (RightHandBone)
+        {
+            var handBody = RightHandBone.GetComponentInParent<Rigidbody>();
+            if (handBody && !handBody.isKinematic)
+                return handBody.linearVelocity;
+        }
+
+        if (characterController && characterController.enabled)
+            return characterController.velocity;
+
+        return Vector3.zero;
+    }
+
+    void TryDropWeapon(
+        in CharacterDeathInfo deathInfo,
+        Vector3 capturedBaseVelocity,
+        bool wasInVehicle,
+        Vector3 vehicleExitRight,
+        float vehicleExitSide)
+    {
+        if (weaponDropped || !this || !gameObject)
+            return;
+
+        if (dropWeaponChance <= 0f || Random.value > dropWeaponChance)
+            return;
+
+        Transform weaponRoot = FindWeaponRoot();
+        if (!weaponRoot)
+            return;
+
+        Vector3 baseVelocity = capturedBaseVelocity;
+        if (RightHandBone)
+        {
+            var handBody = RightHandBone.GetComponentInParent<Rigidbody>();
+            if (handBody && !handBody.isKinematic && handBody.linearVelocity.sqrMagnitude > baseVelocity.sqrMagnitude)
+                baseVelocity = handBody.linearVelocity;
+        }
+
+        weaponDropped = true;
+        GetComponent<ShotMotionNoise>()?.DetachWeapon();
+
+        DroppedWeapon.DetachAndLaunch(
+            weaponRoot,
+            this,
+            deathInfo,
+            baseVelocity,
+            wasInVehicle,
+            vehicleExitRight,
+            vehicleExitSide,
+            droppedWeaponMass,
+            droppedWeaponLifetime,
+            simpleDisolveEffectPrefab);
     }
     
 
@@ -384,24 +491,22 @@ public class Character : MonoBehaviour
 
     public void WakeUp()
     {
-        //if (GetComponent<Player>())
-        //    return;
-
-        StartCoroutine(Async());
-
-        IEnumerator Async()
+        var pelvis = Array.Find(bodyparts, part => part.CompareTag("Pelvis"));
+        var pelvisPosition = pelvis.position;
+        var landingPosition = pelvisPosition;
+        if (Physics.Raycast(pelvisPosition, Vector3.down, out var ground, characterController.height,
+                LayerMask.GetMask("Ground"), QueryTriggerInteraction.Ignore))
         {
-            //print("============================");
-            var pelvis = bodyparts.ToList().Find(b => b.CompareTag("Pelvis"));
-            //print(pelvis.position);
-            this.transform.position = pelvis.position;
-            //print(transform.position + " =-=-=-");
-            EnableDisableRagdoll(false);
-
-            yield return null;
-            //print(transform.position);
-            //EnableDisableRagdoll(false);
+            landingPosition.y = ground.point.y;
         }
+
+        // Recreate the controller at the landing point before the next Move.
+        characterController.enabled = false;
+        transform.position = landingPosition;
+        // Moving the root also moves the ragdoll until the animator takes over.
+        pelvis.transform.position = pelvisPosition;
+        characterController.enabled = true;
+        EnableDisableRagdoll(false);
     }
 
     float TotalRigidbodysVelocity()

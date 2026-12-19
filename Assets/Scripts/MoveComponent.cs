@@ -101,6 +101,19 @@ public class MoveComponent : MonoBehaviour
 
     public Vector2 Movenment;
     public bool Jump;
+    // The ground probe also touches nearby walls and can fire before touchdown.
+    // Route completion and take-off need a real contact from CharacterController.Move.
+    public bool HasFooting => Grounded && _controller && _controller.isGrounded && _verticalVelocity <= 0f;
+    public bool CanJump => HasFooting && _jumpTimeoutDelta <= 0;
+
+    public void Brake()
+    {
+        Movenment = Vector2.zero;
+        _speed = 0;
+        _brake = true;
+    }
+    bool _brake;
+    public float MoveLimit { get; set; } = float.PositiveInfinity;
     public bool Sprint = true;
     public bool AnalogMovenment { get; set; }
     public bool Sleep { get; set; }
@@ -174,6 +187,8 @@ public class MoveComponent : MonoBehaviour
             _speed = targetSpeed;
         }
 
+        if (_brake && Movenment == Vector2.zero) _speed = 0;
+        _brake = false;
         _animationBlend = Mathf.Lerp(_animationBlend, targetSpeed, Time.deltaTime * SpeedChangeRate);
         if (_animationBlend < 0.01f) _animationBlend = 0f;
 
@@ -196,7 +211,9 @@ public class MoveComponent : MonoBehaviour
         Vector3 targetDirection = Quaternion.Euler(0.0f, _targetRotation, 0.0f) * Vector3.forward;
 
         // move the player
-        _controller.Move(targetDirection.normalized * (_speed * Time.deltaTime) +
+        float travel = Mathf.Min(MoveLimit, _speed * Time.deltaTime);
+        MoveLimit = float.PositiveInfinity;
+        _controller.Move(targetDirection.normalized * travel +
                          new Vector3(0.0f, _verticalVelocity, 0.0f) * Time.deltaTime);
 
         // update animator if using character

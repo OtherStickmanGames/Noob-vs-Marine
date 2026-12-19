@@ -4,6 +4,7 @@
     "references": [
         "PathfindingCore",
         "Unity.Burst",
+        "Unity.Collections",
         "Unity.Mathematics",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"

@@ -125,6 +125,45 @@ public struct BlockUVS
                 return new BlockUVS(10, 1);
             case 70:// BADROCK
                 return new BlockUVS(5, 13);
+            case (byte)BlockID.TOMB_MOSS: return new BlockUVS(9, 13);
+            case (byte)BlockID.TOMB_SEAL: return new BlockUVS(10, 13);
+            case (byte)BlockID.TOMB_IVY: return new BlockUVS(9, 12);
+            case (byte)BlockID.TOMB_SOUL: return new BlockUVS(10, 12);
+            case (byte)BlockID.TOMB_SLATE: return new BlockUVS(1, 14);
+            case (byte)BlockID.POWDER_SNOW: return new BlockUVS(11, 4);
+            case (byte)BlockID.SPRUCE: return new BlockUVS(12, 4);
+            case (byte)BlockID.SNOWY_SPRUCE: return new BlockUVS(11, 4, 13, 4, 12, 4);
+            case (byte)BlockID.RIVER_ICE: return new BlockUVS(14, 4);
+            case 72: // TEMPLE_SANDSTONE
+                return new BlockUVS(0, 2);
+            case 73: // TEMPLE_MAROON
+                return new BlockUVS(0, 1);
+            case 74: // TEMPLE_GOLD
+                return new BlockUVS(7, 14);
+            case 75: // TEMPLE_RUNE_OBSIDIAN
+                return new BlockUVS(7, 4);
+            case 76: // TEMPLE_BRAZIER
+                return new BlockUVS(9, 9);
+            case (byte)BlockID.PYLON_ASHLAR: return new BlockUVS(12, 2);
+            case (byte)BlockID.PYLON_PAVING: return new BlockUVS(13, 2, 12, 2, 12, 2);
+            case (byte)BlockID.PYLON_RIB: return new BlockUVS(12, 2, 11, 6, 12, 2);
+            case (byte)BlockID.PYLON_FRIEZE: return new BlockUVS(1, 14, 11, 7, 1, 14);
+            case (byte)BlockID.PYLON_ALTAR: return new BlockUVS(14, 15);
+            case (byte)BlockID.PYLON_LIMESTONE: return new BlockUVS(15, 14);
+            case (byte)BlockID.CANYON_CARVED: return new BlockUVS(15, 4);
+            case (byte)BlockID.PYLON_SAND: return new BlockUVS(13, 0);
+            case (byte)BlockID.ARCTIC_GRANITE: return new BlockUVS(10, 0);
+            case (byte)BlockID.ARCTIC_RUNE_STELE: return new BlockUVS(10, 0, 11, 0, 10, 0);
+            case (byte)BlockID.ARCTIC_GLACIER_ICE: return new BlockUVS(12, 0);
+            case (byte)BlockID.ARCTIC_FROST_PAVING: return new BlockUVS(4, 6, 10, 0, 10, 0);
+            case (byte)BlockID.JUNGLE_MOSS_STONE: return new BlockUVS(11, 11);
+            case (byte)BlockID.JUNGLE_CARVED_WALL: return new BlockUVS(12, 11);
+            case (byte)BlockID.JUNGLE_FRIEZE_GOLD: return new BlockUVS(11, 11, 13, 11, 12, 11);
+            case (byte)BlockID.JUNGLE_STEP_STONE: return new BlockUVS(14, 11, 14, 11, 12, 11);
+            case (byte)BlockID.JUNGLE_RUIN_STONE: return new BlockUVS(11, 10);
+            case (byte)BlockID.JUNGLE_BRONZE_DOME: return new BlockUVS(12, 10);
+            case (byte)BlockID.JUNGLE_SHRINE_WINDOW: return new BlockUVS(12, 10, 13, 10, 12, 10);
+            case (byte)BlockID.JUNGLE_AMBER_GOLD: return new BlockUVS(14, 10);
         }
 
         return new BlockUVS(0, 15, 3, 15, 2, 15);

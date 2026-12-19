@@ -3,6 +3,7 @@
     "rootNamespace": "",
     "references": [
         "Unity.Burst",
+        "Unity.Collections",
         "Unity.Mathematics"
     ],
     "includePlatforms": [],

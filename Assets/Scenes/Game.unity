@@ -1788,6 +1788,7 @@ MonoBehaviour:
   maps:
   - name: "\u0411\u0435\u0437 \u0412\u0430\u0440\u0438\u0430\u043D\u0442\u043E\u0432"
     terrainStyle: 2
+    vehiclesPerTeam: 3
     map: {fileID: 2800000, guid: 667e5b1c05b88004f8f3e6402c6b541e, type: 3}
     spawnTeamOne: {fileID: 1893975093}
     spawnTeamTwo: {fileID: 2077537533}
@@ -1798,7 +1799,8 @@ MonoBehaviour:
       greenPixel: 2
       bluePixelBlocks: 3d3e5b5c
   - name: "\u0425\u043E\u043B\u043E\u0434"
-    terrainStyle: 0
+    terrainStyle: 7
+    vehiclesPerTeam: 2
     map: {fileID: 2800000, guid: 205a2c7351f66a54d8a6f5d4886f874a, type: 3}
     spawnTeamOne: {fileID: 178976984}
     spawnTeamTwo: {fileID: 1528434029}
@@ -1809,7 +1811,8 @@ MonoBehaviour:
       greenPixel: 51
       bluePixelBlocks: 02
   - name: "\u041C\u0438\u043D\u0438 \u041F\u0438\u043B\u043E\u043D\u044B"
-    terrainStyle: 0
+    terrainStyle: 6
+    vehiclesPerTeam: 2
     map: {fileID: 2800000, guid: a95b6ecf6ac410849923a2a76e19561d, type: 3}
     spawnTeamOne: {fileID: 1614128746}
     spawnTeamTwo: {fileID: 1089788752}
@@ -1821,6 +1824,7 @@ MonoBehaviour:
       bluePixelBlocks: 3c023c3e
   - name: "\u041F\u0440\u043E\u0442\u0438\u0432\u043E\u0441\u0442\u043E\u044F\u043D\u0438\u0435"
     terrainStyle: 1
+    vehiclesPerTeam: 3
     map: {fileID: 2800000, guid: 92f51bab4d5a4f34482e2554c6469a7e, type: 3}
     spawnTeamOne: {fileID: 1760130634}
     spawnTeamTwo: {fileID: 96655483}
@@ -1832,6 +1836,7 @@ MonoBehaviour:
       bluePixelBlocks: 33
   - name: "\u041A\u0430\u043D\u044C\u043E\u043D"
     terrainStyle: 3
+    vehiclesPerTeam: 2
     map: {fileID: 2800000, guid: 667e5b1c05b88004f8f3e6402c6b541e, type: 3}
     spawnTeamOne: {fileID: 1608829902}
     spawnTeamTwo: {fileID: 76183231}
@@ -1841,6 +1846,42 @@ MonoBehaviour:
       redPixel: 60
       greenPixel: 8
       bluePixelBlocks: 5b5c
+  - name: "\u0413\u0440\u043E\u0431\u043D\u0438\u0446\u0430"
+    terrainStyle: 4
+    vehiclesPerTeam: 2
+    map: {fileID: 2800000, guid: 667e5b1c05b88004f8f3e6402c6b541e, type: 3}
+    spawnTeamOne: {fileID: 1608829902}
+    spawnTeamTwo: {fileID: 76183231}
+    blockSet:
+      bottom: 70
+      mainIDs: 4d0e51
+      redPixel: 78
+      greenPixel: 79
+      bluePixelBlocks: 50
+  - name: "\u041B\u0443\u043D\u043D\u0430\u044F \u0434\u043E\u043B\u0438\u043D\u0430"
+    terrainStyle: 5
+    vehiclesPerTeam: 2
+    map: {fileID: 2800000, guid: 667e5b1c05b88004f8f3e6402c6b541e, type: 3}
+    spawnTeamOne: {fileID: 1608829902}
+    spawnTeamTwo: {fileID: 76183231}
+    blockSet:
+      bottom: 70
+      mainIDs: 520208
+      redPixel: 84
+      greenPixel: 83
+      bluePixelBlocks: 55
+  - name: "\u0417\u0430\u0431\u044B\u0442\u043E\u0435 \u0441\u0432\u044F\u0442\u0438\u043B\u0438\u0449\u0435"
+    terrainStyle: 8
+    vehiclesPerTeam: 2
+    map: {fileID: 2800000, guid: 667e5b1c05b88004f8f3e6402c6b541e, type: 3}
+    spawnTeamOne: {fileID: 1608829902}
+    spawnTeamTwo: {fileID: 76183231}
+    blockSet:
+      bottom: 70
+      mainIDs: 734d74
+      redPixel: 117
+      greenPixel: 79
+      bluePixelBlocks: 5177
   mat: {fileID: 2100000, guid: 1272246df8a85b84492050d73fcc87da, type: 2}
   chunckPrefab: {fileID: 6435682805956131419, guid: 34c2208df1a928541a6cc754e8cfbf64,
     type: 3}
@@ -1890,15 +1931,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 6974efa3f40255948ad2c05cedbc5f83, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  visiblePoints: 0
-  overlapType: 1
-  startY: 0
-  widthMap: 512
-  heightMap: 76
-  pointWidth: 12
-  pointheight: 12
-  overlapChecksPerFrame: 300
-  maxSearchesPerFrame: 2
 --- !u!114 &491976623
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2131,15 +2163,12 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   hip: {fileID: 0}
-  rayLength: 3
-  rayOffset: {x: 0, y: 1, z: 0}
-  minPathfindDelay: 1
-  maxPathfindDelay: 2
   target: {fileID: 0}
   character: {fileID: 0}
   state: 0
   lifetime: 0
-  path: []
+  style: 0
+  habit: 0
 --- !u!114 &514285828
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -5245,6 +5274,37 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 79274499f6baba04891b8a15aad81b59, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
+--- !u!1 &800167131
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 800167132}
+  m_Layer: 0
+  m_Name: Bots Team Two
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &800167132
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 800167131}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!114 &838950905 stripped
 MonoBehaviour:
   m_CorrespondingSourceObject: {fileID: 8117122696229224253, guid: 8142ad8b9b28cee45a25f3140970ddb1,
@@ -5634,10 +5694,12 @@ MonoBehaviour:
     type: 3}
   spawnPointOne: {fileID: 178976984}
   spawnPointTwo: {fileID: 1528434029}
+  teamOneBotsParent: {fileID: 1409607176}
+  teamTwoBotsParent: {fileID: 800167132}
   pathfinder: {fileID: 491976622}
   chooseTeamLogic: {fileID: 1162149264}
   respawnDelay: 3
-  teamSize: 11
+  teamSize: 20
   needAnniged: 50
   playerFollowCamera: {fileID: 1112296793}
   ragdollFollowCamera: {fileID: 5853720593181634397}
@@ -7858,6 +7920,37 @@ RectTransform:
   m_AnchoredPosition: {x: 0, y: 0}
   m_SizeDelta: {x: 0, y: 0}
   m_Pivot: {x: 0.5, y: 0.5}
+--- !u!1 &1409607175
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1409607176}
+  m_Layer: 0
+  m_Name: Bots Team One
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1409607176
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1409607175}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!4 &1423621563 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 4907960565269468219, guid: f54c00b2f84ca4d40afa5f06c85e2e34,
@@ -12880,7 +12973,7 @@ PrefabInstance:
     - target: {fileID: 2823669549928675015, guid: 40aa6dcc7ab22f543b1effa287261403,
         type: 3}
       propertyPath: fpsBadge
-      value:
+      value: 
       objectReference: {fileID: 2050004101}
     - target: {fileID: 8809916286014402885, guid: 40aa6dcc7ab22f543b1effa287261403,
         type: 3}
@@ -13186,3 +13279,5 @@ SceneRoots:
   - {fileID: 1662531392}
   - {fileID: 1692694862}
   - {fileID: 1376052746}
+  - {fileID: 1409607176}
+  - {fileID: 800167132}

@@ -101,6 +101,17 @@ namespace StarterAssets
         [ReadOnlyField] public Animator _animator;
         private CharacterController _controller;
         private StarterAssetsInputs _input;
+        internal StarterAssetsInputs Controls => _input;
+        private bool _resumingOnFoot;
+        internal void ResumeView(Vector3 angles)
+        {
+            // Boarding can interrupt a jump. Do not replay it on dismount.
+            _verticalVelocity = _speed = _animationBlend = 0;
+            _resumingOnFoot = true;
+            if (_input) _input.jump = false;
+            _cinemachineTargetYaw = angles.y;
+            _cinemachineTargetPitch = Mathf.Clamp(Mathf.DeltaAngle(0, angles.x) - CameraAngleOverride, BottomClamp, TopClamp);
+        }
         private GameObject _mainCamera;
         private Character character;
 
@@ -242,7 +253,10 @@ namespace StarterAssets
             if (_input.move == Vector2.zero) targetSpeed = 0.0f;
 
             // a reference to the players current horizontal velocity
-            float currentHorizontalSpeed = new Vector3(_controller.velocity.x, 0.0f, _controller.velocity.z).magnitude;
+            // CharacterController retains the last Move velocity while disabled in a seat.
+            float currentHorizontalSpeed = _resumingOnFoot ? 0f :
+                new Vector3(_controller.velocity.x, 0.0f, _controller.velocity.z).magnitude;
+            _resumingOnFoot = false;
 
             float speedOffset = 0.1f;
             float inputMagnitude = _input.analogMovement ? _input.move.magnitude : 1f;

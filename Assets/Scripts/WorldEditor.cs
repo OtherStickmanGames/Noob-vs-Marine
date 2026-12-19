@@ -9,6 +9,7 @@ public class WorldEditor : MonoBehaviour
             return;
 
         WorldGeneratorInit.Inst.DestroySphere(pos, radius, destroyedBlocks, rebuildImmediate: false);
+        if (radius > 0) Legacy.Vehicles.SkatFleet.AreaDamage(pos, Mathf.Min(1.9f, radius * .38f));
     }
 
     public static void ExplosionCylindrical(Vector3 pos, int radius, int height)

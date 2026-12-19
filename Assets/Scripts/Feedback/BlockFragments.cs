@@ -4,13 +4,12 @@ using UnityEngine;
 // Independent of the quality-dependent spark and smoke budget.
 internal sealed class BlockFragments
 {
-    const float HeavyLaunchMultiplier = 2.6f;
-
     struct Fragment
     {
         public Vector3 position, velocity, spinAxis;
-        public float drag, spinRate, angle, simulated;
-        public bool heavy, landed;
+        public Vector3 proportions;
+        public float gravity, drag, spinRate, angle, simulated;
+        public bool landed;
         public Vector3 faceNormal, faceU;
         public Vector2 quadrant;
         public bool flipV;
@@ -33,9 +32,12 @@ internal sealed class BlockFragments
 
     float Range(float min, float max) => Mathf.Lerp(min, max, (float)random.NextDouble());
 
-    public Vector3 Emit(Vector3 point, Vector3 normal, Vector3 incoming, byte block, bool heavy,
-        Transform looseBlock)
+    public Vector3 Emit(Vector3 point, Vector3 normal, Vector3 incoming, byte block,
+        BlockImpactSettings.Surface surface, int count, Transform looseBlock = null, bool blast = false)
     {
+        Vector3 reflected = Vector3.Reflect(incoming.normalized, normal);
+        Vector3 axis = blast ? normal : Vector3.Slerp(normal, reflected, .65f);
+        if (count <= 0) return axis;
         // Loose cubes rotate independently of the voxel grid. Choose the tile in local space.
         Quaternion rotation = looseBlock ? looseBlock.rotation : Quaternion.identity;
         Vector3 localNormal = Quaternion.Inverse(rotation) * normal;
@@ -44,22 +46,24 @@ internal sealed class BlockFragments
             : localNormal.y < -.5f ? new Vector2(uv.TextureXBottom, uv.TextureYBottom)
             : new Vector2(uv.TextureXSide, uv.TextureYSide);
 
-        Vector3 reflected = Vector3.Reflect(incoming.normalized, normal);
-        Vector3 axis = Vector3.Slerp(normal, reflected, .65f);
         Quaternion tilt = Quaternion.FromToRotation(normal, axis);
         // Same U and V directions as GenerateChunkMeshJob, including the underside.
         Vector3 u = rotation * (Mathf.Abs(localNormal.x) > .5f ? Vector3.forward : Vector3.left);
         Vector3 v = rotation * (Mathf.Abs(localNormal.y) > .5f ? Vector3.forward : Vector3.up);
         bool flipV = Vector3.Dot(Vector3.Cross(normal, u), v) < 0;
         float phase = Range(0, 2 * Mathf.PI);
-        int count = random.Next(5, 9);
+        if (blast)
+        {
+            u = Vector3.Cross(normal, Mathf.Abs(normal.y) > .9f ? Vector3.right : Vector3.up).normalized;
+            v = Vector3.Cross(normal, u);
+        }
         // Bias edge hits back onto the removed face. Leave room for the largest chip.
-        Vector3 center = looseBlock
+        Vector3 center = blast ? point : looseBlock
             ? looseBlock.position + normal * .5f
             : Vector3Int.FloorToInt(point - normal * .5f) + Vector3.one * .5f + normal * .5f;
         Vector3 source = Vector3.Lerp(center, point, .32f);
-        int chips = heavy ? count - 4 : count;
-        int core = random.Next(chips);
+        int chips = !blast && surface.splitFace && count >= 4 && block != 36 ? count - 4 : count;
+        int core = chips > 0 ? random.Next(chips) : -1;
         int firstCorner = random.Next(4);
         float now = Time.time;
         Vector3 strike = Vector3.ProjectOnPlane(point - center, normal);
@@ -102,14 +106,11 @@ internal sealed class BlockFragments
             if (outward < .08f)
                 direction = (direction + normal * (2 * (.08f - outward))).normalized;
 
-            float radius = Mathf.Lerp(.05f, .15f, size);
+            float radius = surface.radius * Mathf.Lerp(.33f, 1, size) * (block == 36 ? .53f : 1);
             Vector3 offset = i == core ? Vector3.zero : Vector3.ProjectOnPlane(radial, normal) * .19f;
             Vector3 origin = splitsFace ? center + diagonal * .5f : source + offset + normal * radius;
-            float speed = Mathf.Lerp(18f, 12.5f, size) * Range(.94f, 1.08f);
-            float drag = heavy ? Mathf.Lerp(.57f, .37f, size)
-                : Mathf.Lerp(7.8f, 3.8f, size) + 2.85f * Mathf.Max(0, .9f - direction.y);
-            float life = Range(.4f, .455f) + Mathf.Max(0, direction.y) *
-                (heavy ? Range(.28f, .34f) : Range(.135f, .235f));
+            float speed = surface.speed * Mathf.Lerp(1.2f, .82f, size) * Range(.94f, 1.08f);
+            float life = surface.lifetime * Range(.74f, .89f) * (1 + .7f * Mathf.Max(0, direction.y));
             Vector3 torque = Vector3.Cross(direction, normal) + new Vector3(Range(-.4f, .4f),
                 Range(-.4f, .4f), Range(-.4f, .4f));
             active.Add(new Fragment
@@ -119,9 +120,9 @@ internal sealed class BlockFragments
                 faceU = u,
                 quadrant = quadrant,
                 flipV = flipV,
-                velocity = direction * (heavy ? speed * HeavyLaunchMultiplier : speed),
-                heavy = heavy, drag = drag,
-                spinAxis = torque.normalized, spinRate = Mathf.Lerp(1150f, 340f, size) * Range(.7f, 1.28f),
+                velocity = direction * speed, proportions = surface.proportions,
+                gravity = surface.gravity, drag = surface.drag * Mathf.Lerp(1.2f, .8f, size),
+                spinAxis = torque.normalized, spinRate = surface.spin * Mathf.Lerp(1150f, 340f, size) * Range(.7f, 1.28f),
                 angle = splitsFace ? 0 : Range(0, 360),
                 tile = tile, radius = radius, birth = now, lifetime = life
             });
@@ -144,10 +145,10 @@ internal sealed class BlockFragments
     static void Advance(ref Fragment f, float age, WorldGeneratorInit world)
     {
         // Bound the distance between floor checks even on slow frames.
-        float gravity = f.heavy ? 54f : 40f;
+        float gravity = f.gravity;
         while (f.simulated < age)
         {
-            bool ballistic = f.heavy && !f.landed;
+            bool ballistic = !f.landed;
             float step = ballistic && f.simulated < .1f ? 1f / 120f : 1f / 60f;
             float nextTime = Mathf.Min(age, f.simulated + step);
             float dt = nextTime - f.simulated;
@@ -179,11 +180,11 @@ internal sealed class BlockFragments
                 {
                     // One low skip, then lose the remaining energy sliding on the surface.
                     f.landed = true;
-                    if (f.heavy) f.drag = 7f;
+                    f.drag = 7f;
                     f.velocity *= .46f;
                     f.velocity.y = Mathf.Min(1.9f, -f.velocity.y * .48f);
                     f.spinRate *= -.36f;
-                    f.lifetime = Mathf.Clamp(nextTime + .18f, .4f, .8f);
+                    f.lifetime = Mathf.Min(f.lifetime, Mathf.Max(nextTime + .18f, .4f));
                 }
                 else
                 {
@@ -228,6 +229,7 @@ internal sealed class BlockFragments
             bool splitsFace = f.faceNormal != Vector3.zero;
             Quaternion rotation = Quaternion.AngleAxis(f.angle, f.spinAxis);
             Vector3 x, y, z;
+            Vector3 proportions = f.proportions;
             Vector2 uvStart = Vector2.zero, uvEnd = Vector2.one;
             if (splitsFace)
             {
@@ -235,6 +237,7 @@ internal sealed class BlockFragments
                 // outer material into the dust as they break free of the voxel.
                 float shell = 1 - Mathf.SmoothStep(0, 1, age / .07f);
                 r = Mathf.Lerp(r, .244f, shell);
+                proportions = Vector3.Lerp(proportions, Vector3.one, shell);
                 p -= f.faceNormal * (.22f * shell);
                 toEye = eye - p;
                 x = rotation * f.faceU;
@@ -251,9 +254,12 @@ internal sealed class BlockFragments
                 y = rotation * Vector3.up;
                 z = rotation * Vector3.forward;
             }
-            Face(p, toEye, x, y, z, r, f.tile);
-            Face(p, toEye, y, z, x, r, f.tile);
-            Face(p, toEye, z, x, y, r, f.tile, uvStart, uvEnd);
+            Vector3 dx = x * (r * proportions.x);
+            Vector3 dy = y * (r * proportions.y);
+            Vector3 dz = z * (r * proportions.z);
+            Face(p, toEye, x, dx, dy, dz, f.tile, Vector2.zero, Vector2.one);
+            Face(p, toEye, y, dy, dz, dx, f.tile, Vector2.zero, Vector2.one);
+            Face(p, toEye, z, dz, dx, dy, f.tile, uvStart, uvEnd);
         }
 
         // Use the terrain's opaque pass, lighting and atlas sampling, including at a distance.
@@ -269,17 +275,13 @@ internal sealed class BlockFragments
     }
 
     // Only the facing side of each pair is visible. Flip winding with the normal.
-    void Face(Vector3 p, Vector3 toEye, Vector3 normal, Vector3 u, Vector3 v, float r, Vector2 tile)
-        => Face(p, toEye, normal, u, v, r, tile, Vector2.zero, Vector2.one);
-
-    void Face(Vector3 p, Vector3 toEye, Vector3 normal, Vector3 u, Vector3 v, float r, Vector2 tile,
+    void Face(Vector3 p, Vector3 toEye, Vector3 normal, Vector3 offset, Vector3 u, Vector3 v, Vector2 tile,
         Vector2 lo, Vector2 hi)
     {
         float sign = Mathf.Sign(Vector3.Dot(normal, toEye));
         normal *= sign;
-        p += normal * r;
-        u *= sign * r;
-        v *= r;
+        p += offset * sign;
+        u *= sign;
         int n = vertices.Count;
         vertices.Add(p - u - v);
         vertices.Add(p + u - v);

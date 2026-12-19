@@ -1086,6 +1086,32 @@ public class VoxelOptimizationTests
                 columns = columns
             }.Schedule(width * height, 64).Complete();
         }
+        else if (style == MapTerrainStyle.MiniPylons)
+        {
+            new PrepareMiniPylonsColumnsJob
+            {
+                mapWidth = width,
+                mapHeight = height,
+                heightMap = heightMap,
+                seed = seed,
+                columns = columns
+            }.Schedule(width * height, 64).Complete();
+        }
+        else if (style == MapTerrainStyle.ColdGlacier)
+        {
+            Texture2D coldMap = UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Art/Map.psd");
+            Assert.IsNotNull(coldMap, "Assets/Art/Map.psd must exist for ColdGlacier test generation.");
+            using var rawPixels = new NativeArray<Color32>(coldMap.GetPixels32(), Allocator.TempJob);
+            new PrepareColdGlacierColumnsJob
+            {
+                mapPixels = rawPixels,
+                mapWidth = width,
+                mapHeight = height,
+                heightMap = heightMap,
+                seed = seed,
+                columns = columns
+            }.Schedule(width * height, 64).Complete();
+        }
 
         rule = new VoxelWorldRule
         {
@@ -1390,6 +1416,7 @@ public class VoxelOptimizationTests
         Color initialFogColor = RenderSettings.fogColor;
         AmbientMode initialAmbientMode = RenderSettings.ambientMode;
         Color initialSky = RenderSettings.ambientSkyColor;
+        Material initialSkybox = RenderSettings.skybox;
 
         var atmosphere = new ConfrontationAtmosphere();
         try
@@ -1412,7 +1439,16 @@ public class VoxelOptimizationTests
             Assert.AreEqual(TonemappingMode.ACES, tonemapping.mode.value);
             Assert.IsTrue(volume.sharedProfile.TryGet<Bloom>(out _));
             Assert.IsTrue(volume.sharedProfile.TryGet<ColorAdjustments>(out _));
+            Assert.IsTrue(volume.sharedProfile.TryGet<WhiteBalance>(out var whiteBalance));
+            Assert.AreEqual(6f, whiteBalance.temperature.value, 0.01f);
+            Assert.IsTrue(volume.sharedProfile.TryGet<SplitToning>(out _));
             Assert.IsTrue(volume.sharedProfile.TryGet<Vignette>(out _));
+
+            Assert.IsNotNull(RenderSettings.skybox);
+            Assert.AreEqual("Legacy/Procedural Biome Sky", RenderSettings.skybox.shader.name);
+            Assert.AreNotSame(initialSkybox, RenderSettings.skybox, "Runtime skybox instance should avoid mutating shared scene material");
+            Assert.AreEqual(0.0f, RenderSettings.skybox.GetFloat("_CloudCoverage"), 0.001f);
+            Assert.AreEqual(0.0f, RenderSettings.skybox.GetFloat("_StarIntensity"), 0.001f);
         }
         finally
         {
@@ -1425,6 +1461,7 @@ public class VoxelOptimizationTests
         Assert.AreEqual(initialFogColor, RenderSettings.fogColor);
         Assert.AreEqual(initialAmbientMode, RenderSettings.ambientMode);
         Assert.AreEqual(initialSky, RenderSettings.ambientSkyColor);
+        Assert.AreSame(initialSkybox, RenderSettings.skybox);
         Assert.IsNull(GameObject.Find("ConfrontationAtmosphereVolume"), "Runtime Volume GameObject must be destroyed on Restore");
     }
 
@@ -1698,25 +1735,61 @@ public class VoxelOptimizationTests
     }
 
     [Test]
+    public void ProceduralBiomeSkyShader_AndTemplateMaterial_CompileWithoutErrors()
+    {
+        var shader = UnityEditor.AssetDatabase.LoadAssetAtPath<Shader>("Assets/Art/Shaders/ProceduralBiomeSky.shader");
+        Assert.IsNotNull(shader, "ProceduralBiomeSky.shader missing");
+        Assert.IsFalse(UnityEditor.ShaderUtil.ShaderHasError(shader), "ProceduralBiomeSky.shader has compile errors");
+        Assert.IsTrue(shader.isSupported, "ProceduralBiomeSky.shader is not supported");
+
+        var mat = Resources.Load<Material>("ProceduralBiomeSky");
+        Assert.IsNotNull(mat, "Assets/Resources/ProceduralBiomeSky.mat missing");
+        Assert.AreSame(shader, mat.shader, "ProceduralBiomeSky.mat should reference ProceduralBiomeSky.shader");
+    }
+
+    [Test]
     public void ArenaAtmosphere_SwitchesBetweenDesertAndGorgeCleanly()
     {
         bool initialFog = RenderSettings.fog;
         float initialStart = RenderSettings.fogStartDistance;
+        Material initialSkybox = RenderSettings.skybox;
         var atmosphere = new ConfrontationAtmosphere();
         try
         {
             atmosphere.ApplyForStyle(null, MapTerrainStyle.DesertCanyonConfrontation);
-            Assert.AreEqual(120f, RenderSettings.fogStartDistance, 0.01f);
+            Assert.AreEqual(135f, RenderSettings.fogStartDistance, 0.01f);
+            float desertTemp = GameObject.Find("ConfrontationAtmosphereVolume").GetComponent<Volume>().sharedProfile.TryGet<WhiteBalance>(out var wbDesert) ? wbDesert.temperature.value : 0f;
+            Color desertFog = RenderSettings.fogColor;
+            float desertClouds = RenderSettings.skybox.GetFloat("_CloudCoverage");
+            float desertStars = RenderSettings.skybox.GetFloat("_StarIntensity");
 
             atmosphere.ApplyForStyle(null, MapTerrainStyle.NoVariantsGorge);
             Assert.IsTrue(RenderSettings.fog);
-            Assert.AreEqual(90f, RenderSettings.fogStartDistance, 0.01f);
-            Assert.AreEqual(1, Object.FindObjectsByType<Volume>(FindObjectsSortMode.None).Length == 0 ? 0 : 1);
-            Assert.IsNotNull(GameObject.Find("ConfrontationAtmosphereVolume"));
+            Assert.AreEqual(105f, RenderSettings.fogStartDistance, 0.01f);
+            float gorgeTemp = GameObject.Find("ConfrontationAtmosphereVolume").GetComponent<Volume>().sharedProfile.TryGet<WhiteBalance>(out var wbGorge) ? wbGorge.temperature.value : 0f;
+            Color gorgeFog = RenderSettings.fogColor;
+            float gorgeClouds = RenderSettings.skybox.GetFloat("_CloudCoverage");
 
             atmosphere.ApplyForStyle(null, MapTerrainStyle.RedRockCanyon);
             Assert.IsTrue(RenderSettings.fog);
-            Assert.AreEqual(85f, RenderSettings.fogStartDistance, 0.01f);
+            Assert.AreEqual(115f, RenderSettings.fogStartDistance, 0.01f);
+            float canyonTemp = GameObject.Find("ConfrontationAtmosphereVolume").GetComponent<Volume>().sharedProfile.TryGet<WhiteBalance>(out var wbCanyon) ? wbCanyon.temperature.value : 0f;
+            Color canyonFog = RenderSettings.fogColor;
+            float canyonClouds = RenderSettings.skybox.GetFloat("_CloudCoverage");
+            float canyonSunSize = RenderSettings.skybox.GetFloat("_SunAngularSize");
+
+            Assert.Greater(desertTemp, 0f);
+            Assert.Less(gorgeTemp, -5f);
+            Assert.Greater(canyonTemp, 8f);
+            Assert.Greater(canyonTemp, desertTemp);
+            Assert.AreEqual(0f, desertClouds, 0.001f);
+            Assert.Greater(gorgeClouds, 0.4f);
+            Assert.AreEqual(0f, desertStars, 0.001f);
+            Assert.Greater(canyonClouds, 0.2f);
+            Assert.Greater(canyonSunSize, 0.040f);
+            Assert.Greater(Vector4.Distance(desertFog, gorgeFog), 0.12f);
+            Assert.Greater(Vector4.Distance(desertFog, canyonFog), 0.08f);
+            Assert.Greater(Vector4.Distance(gorgeFog, canyonFog), 0.12f);
         }
         finally
         {
@@ -1725,6 +1798,7 @@ public class VoxelOptimizationTests
 
         Assert.AreEqual(initialFog, RenderSettings.fog);
         Assert.AreEqual(initialStart, RenderSettings.fogStartDistance, 0.01f);
+        Assert.AreSame(initialSkybox, RenderSettings.skybox);
         Assert.IsNull(GameObject.Find("ConfrontationAtmosphereVolume"));
     }
 
@@ -1900,6 +1974,417 @@ public class VoxelOptimizationTests
             uvs.Dispose();
             uvTiles.Dispose();
             colors.Dispose();
+        }
+    }
+
+    [Test]
+    public void RedRockCanyonTerrain_TempleRuinsHollowAndSeamAreValid()
+    {
+        // Verify new temple UV mappings exist cleanly on unique atlas tiles.
+        var s = BlockUVS.GetBlock((byte)BlockID.TEMPLE_SANDSTONE);
+        var m = BlockUVS.GetBlock((byte)BlockID.TEMPLE_MAROON);
+        var g = BlockUVS.GetBlock((byte)BlockID.TEMPLE_GOLD);
+        var r = BlockUVS.GetBlock((byte)BlockID.TEMPLE_RUNE_OBSIDIAN);
+        var b = BlockUVS.GetBlock((byte)BlockID.TEMPLE_BRAZIER);
+        Assert.AreEqual(0, s.TextureX); Assert.AreEqual(2, s.TextureY);
+        Assert.AreEqual(0, m.TextureX); Assert.AreEqual(1, m.TextureY);
+        Assert.AreEqual(7, g.TextureX); Assert.AreEqual(14, g.TextureY);
+        Assert.AreEqual(7, r.TextureX); Assert.AreEqual(4, r.TextureY);
+        Assert.AreEqual(9, b.TextureX); Assert.AreEqual(9, b.TextureY);
+
+        AllocateProceduralMapData(MapTerrainStyle.RedRockCanyon, out var columns, out var mainIds, out var blueIds, out var rule);
+        const int size = 16;
+        var originA = new int3(18 * size, 0, 12 * size); // (288, 0, 192) -> meets Cliff Portico Temple seam at Z=208
+        var originB = new int3(18 * size, 0, 13 * size); // (288, 0, 208) -> contains Cliff Portico Temple portico & brazier altar
+        var blocksA = new NativeArray<byte>(size * size * size, Allocator.TempJob);
+        var blocksB = new NativeArray<byte>(size * size * size, Allocator.TempJob);
+        var flags = new NativeArray<byte>(2, Allocator.TempJob);
+        var paddedWithNeighbor = new NativeArray<byte>((size + 2) * (size + 2) * (size + 2), Allocator.TempJob);
+        var paddedProcedural = new NativeArray<byte>((size + 2) * (size + 2) * (size + 2), Allocator.TempJob);
+
+        var goA = new GameObject("TempleSeamA");
+        var goB = new GameObject("TempleSeamB");
+        try
+        {
+            // 1. East Bend Wall-Embedded Temple Tower (px=302..319, pz=149..163): flanked by tall cliff spurs, hollow altar, uneven crown.
+            Assert.AreNotEqual(0, RedRockCanyonTerrain.SampleBlock(312, 34, 148, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreNotEqual(0, RedRockCanyonTerrain.SampleBlock(312, 34, 164, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreEqual(0, RedRockCanyonTerrain.SampleBlock(306, 10, 156, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreEqual((byte)BlockID.TEMPLE_RUNE_OBSIDIAN, RedRockCanyonTerrain.SampleBlock(314, 8, 155, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreEqual((byte)BlockID.TEMPLE_BRAZIER, RedRockCanyonTerrain.SampleBlock(314, 9, 155, in rule, in columns, in mainIds, in blueIds));
+            int towerFrontTop = FindTopSolidY(306, 160, 48, in rule, in columns, in mainIds, in blueIds);
+            int towerBackTop = FindTopSolidY(316, 151, 48, in rule, in columns, in mainIds, in blueIds);
+            Assert.Less(towerFrontTop, towerBackTop, "Wall-embedded watchtower crown should erode unevenly toward the canyon");
+            Assert.GreaterOrEqual(towerBackTop, 41);
+
+            // 2. Rock-cut Cliff Portico Temple Tower (px=294..314, pz=204..220): solid rock flanks, broken column, inner & upper gallery braziers.
+            Assert.AreNotEqual(0, RedRockCanyonTerrain.SampleBlock(304, 34, 203, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreNotEqual(0, RedRockCanyonTerrain.SampleBlock(304, 34, 221, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreNotEqual(0, RedRockCanyonTerrain.SampleBlock(296, 12, 209, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreEqual(0, RedRockCanyonTerrain.SampleBlock(296, 17, 209, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreEqual((byte)BlockID.TEMPLE_BRAZIER, RedRockCanyonTerrain.SampleBlock(308, 9, 212, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreEqual((byte)BlockID.TEMPLE_RUNE_OBSIDIAN, RedRockCanyonTerrain.SampleBlock(309, 9, 212, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreEqual((byte)BlockID.TEMPLE_BRAZIER, RedRockCanyonTerrain.SampleBlock(307, 26, 212, in rule, in columns, in mainIds, in blueIds));
+
+            // 3. West Shelf Wall-Embedded Tower (px=156..173, pz=195..207), Butte Summit Shrine, & clear PathGrid X=180.
+            Assert.AreNotEqual(0, RedRockCanyonTerrain.SampleBlock(164, 35, 194, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreNotEqual(0, RedRockCanyonTerrain.SampleBlock(164, 35, 208, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreEqual((byte)BlockID.TEMPLE_BRAZIER, RedRockCanyonTerrain.SampleBlock(248, 34, 142, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreEqual((byte)BlockID.TEMPLE_BRAZIER, RedRockCanyonTerrain.SampleBlock(161, 20, 201, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreEqual((byte)BlockID.TEMPLE_BRAZIER, RedRockCanyonTerrain.SampleBlock(163, 29, 201, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreEqual(RedRockCanyonTerrain.ShelfY, FindTopSolidY(180, 201, 48, in rule, in columns, in mainIds, in blueIds));
+
+            // 4. Cross-chunk seam parity (Burst vs managed) right across Portico Temple chunk boundary Z=208.
+            new GenerateChunkBlocksJob
+            {
+                chunkWorldOrigin = originA,
+                rule = rule,
+                columns = columns,
+                mainIds = mainIds,
+                blueIds = blueIds,
+                blocks = blocksA,
+                flags = flags
+            }.Run();
+
+            new GenerateChunkBlocksJob
+            {
+                chunkWorldOrigin = originB,
+                rule = rule,
+                columns = columns,
+                mainIds = mainIds,
+                blueIds = blueIds,
+                blocks = blocksB,
+                flags = flags
+            }.Run();
+
+            var ca = goA.AddComponent<Chunck>();
+            var cb = goB.AddComponent<Chunck>();
+            ca.key = new Vector3Int(18, 0, 12);
+            ca.size = size;
+            ca.blocks = blocksA;
+            cb.key = new Vector3Int(18, 0, 13);
+            cb.size = size;
+            cb.blocks = blocksB;
+
+            var lookupBoth = new Dictionary<Vector3, Chunck>
+            {
+                { new Vector3(ca.key.x, ca.key.y, ca.key.z), ca },
+                { new Vector3(cb.key.x, cb.key.y, cb.key.z), cb }
+            };
+            var lookupAOnly = new Dictionary<Vector3, Chunck>
+            {
+                { new Vector3(ca.key.x, ca.key.y, ca.key.z), ca }
+            };
+
+            VoxelMeshUtility.FillPaddedBlocks(blocksA, new int3(ca.key.x, ca.key.y, ca.key.z), size, lookupBoth, in rule, in columns, in mainIds, in blueIds, paddedWithNeighbor);
+            VoxelMeshUtility.FillPaddedBlocks(blocksA, new int3(ca.key.x, ca.key.y, ca.key.z), size, lookupAOnly, in rule, in columns, in mainIds, in blueIds, paddedProcedural);
+
+            for (int i = 0; i < paddedProcedural.Length; i++)
+                Assert.AreEqual(paddedWithNeighbor[i], paddedProcedural[i], $"Temple seam mismatch across Z=208 at padded index={i}");
+        }
+        finally
+        {
+            Object.DestroyImmediate(goA);
+            Object.DestroyImmediate(goB);
+            columns.Dispose();
+            mainIds.Dispose();
+            blueIds.Dispose();
+            blocksA.Dispose();
+            blocksB.Dispose();
+            flags.Dispose();
+            paddedWithNeighbor.Dispose();
+            paddedProcedural.Dispose();
+        }
+    }
+
+    [Test]
+    public void MiniPylonsTerrain_SpawnsMultiLevelViaductsAndSeamAreValid()
+    {
+        AllocateProceduralMapData(MapTerrainStyle.MiniPylons, out var columns, out var mainIds, out var blueIds, out var rule);
+        const int size = 16;
+        var originA = new int3(13 * size, 16, 10 * size); // (208, 16, 160) -> spans MidDeckY=18 & Sanctuary pylons across Z=176
+        var originB = new int3(13 * size, 16, 11 * size); // (208, 16, 176)
+        var blocksA = new NativeArray<byte>(size * size * size, Allocator.TempJob);
+        var blocksB = new NativeArray<byte>(size * size * size, Allocator.TempJob);
+        var flags = new NativeArray<byte>(2, Allocator.TempJob);
+        var paddedWithNeighbor = new NativeArray<byte>((size + 2) * (size + 2) * (size + 2), Allocator.TempJob);
+        var paddedProcedural = new NativeArray<byte>((size + 2) * (size + 2) * (size + 2), Allocator.TempJob);
+
+        var goA = new GameObject("PylonsSeamA");
+        var goB = new GameObject("PylonsSeamB");
+        try
+        {
+            // 0. Verify custom hand-painted PylonTiles UVs and non-overlapping atlas cells (103..110).
+            var pAshlar = BlockUVS.GetBlock((byte)BlockID.PYLON_ASHLAR);
+            var pPaving = BlockUVS.GetBlock((byte)BlockID.PYLON_PAVING);
+            var pRib = BlockUVS.GetBlock((byte)BlockID.PYLON_RIB);
+            var pFrieze = BlockUVS.GetBlock((byte)BlockID.PYLON_FRIEZE);
+            var pAltar = BlockUVS.GetBlock((byte)BlockID.PYLON_ALTAR);
+            var pLimestone = BlockUVS.GetBlock((byte)BlockID.PYLON_LIMESTONE);
+            var cCarved = BlockUVS.GetBlock((byte)BlockID.CANYON_CARVED);
+            var pSand = BlockUVS.GetBlock((byte)BlockID.PYLON_SAND);
+            Assert.AreEqual(12, pAshlar.TextureX); Assert.AreEqual(2, pAshlar.TextureY);
+            Assert.AreEqual(13, pPaving.TextureX); Assert.AreEqual(2, pPaving.TextureY);
+            Assert.AreEqual(11, pRib.TextureXSide); Assert.AreEqual(6, pRib.TextureYSide);
+            Assert.AreEqual(11, pFrieze.TextureXSide); Assert.AreEqual(7, pFrieze.TextureYSide);
+            Assert.AreEqual(14, pAltar.TextureX); Assert.AreEqual(15, pAltar.TextureY);
+            Assert.AreEqual(15, pLimestone.TextureX); Assert.AreEqual(14, pLimestone.TextureY);
+            Assert.AreEqual(15, cCarved.TextureX); Assert.AreEqual(4, cCarved.TextureY);
+            Assert.AreEqual(13, pSand.TextureX); Assert.AreEqual(0, pSand.TextureY);
+
+            // 1. Both diagonal spawn pads (80, 59) & mirrored (350, 301) stay flat at y=10 with clear sky overhead.
+            int[] sx = { 80, 350 };
+            int[] sz = { 59, 301 };
+            for (int s = 0; s < sx.Length; s++)
+            {
+                for (int d = -16; d <= 16; d += 4)
+                {
+                    Assert.AreEqual(MiniPylonsTerrain.BaseFloorY, FindTopSolidY(sx[s] + d, sz[s], 48, in rule, in columns, in mainIds, in blueIds));
+                    Assert.AreEqual(MiniPylonsTerrain.BaseFloorY, FindTopSolidY(sx[s], sz[s] + d, 48, in rule, in columns, in mainIds, in blueIds));
+                }
+            }
+
+            // 2. Central Sanctuary (215, 180): solar altar/brazier below, open skylight overhead, MidDeckY ring & tall corner pylons.
+            Assert.AreEqual((byte)BlockID.PYLON_ALTAR, MiniPylonsTerrain.SampleBlock(215, 11, 180, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreEqual((byte)BlockID.TEMPLE_BRAZIER, MiniPylonsTerrain.SampleBlock(215, 12, 180, in rule, in columns, in mainIds, in blueIds));
+            for (int y = 13; y <= 30; y++)
+                Assert.AreEqual(0, MiniPylonsTerrain.SampleBlock(215, y, 180, in rule, in columns, in mainIds, in blueIds), $"Center skylight should stay open at y={y}");
+
+            Assert.AreNotEqual(0, MiniPylonsTerrain.SampleBlock(224, MiniPylonsTerrain.MidDeckY, 180, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreEqual(0, MiniPylonsTerrain.SampleBlock(224, 13, 180, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreEqual(0, MiniPylonsTerrain.SampleBlock(224, 22, 180, in rule, in columns, in mainIds, in blueIds));
+            Assert.GreaterOrEqual(FindTopSolidY(230, 195, 48, in rule, in columns, in mainIds, in blueIds), 34);
+
+            // 3. Viaduct bridges & twin-pylon flank bastions (passable both above at y=18 and underneath at y=13).
+            Assert.AreNotEqual(0, MiniPylonsTerrain.SampleBlock(215, MiniPylonsTerrain.MidDeckY, 212, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreEqual(0, MiniPylonsTerrain.SampleBlock(215, 13, 212, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreNotEqual(0, MiniPylonsTerrain.SampleBlock(260, MiniPylonsTerrain.MidDeckY, 180, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreEqual(0, MiniPylonsTerrain.SampleBlock(260, 13, 180, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreNotEqual(0, MiniPylonsTerrain.SampleBlock(280, MiniPylonsTerrain.MidDeckY, 115, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreEqual(0, MiniPylonsTerrain.SampleBlock(280, 13, 115, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreNotEqual(0, MiniPylonsTerrain.SampleBlock(150, MiniPylonsTerrain.MidDeckY, 245, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreEqual(0, MiniPylonsTerrain.SampleBlock(150, 13, 245, in rule, in columns, in mainIds, in blueIds));
+
+            // 4. Cross-chunk Burst vs Managed seam parity across Central Sanctuary boundary Z=176.
+            new GenerateChunkBlocksJob
+            {
+                chunkWorldOrigin = originA,
+                rule = rule,
+                columns = columns,
+                mainIds = mainIds,
+                blueIds = blueIds,
+                blocks = blocksA,
+                flags = flags
+            }.Run();
+
+            new GenerateChunkBlocksJob
+            {
+                chunkWorldOrigin = originB,
+                rule = rule,
+                columns = columns,
+                mainIds = mainIds,
+                blueIds = blueIds,
+                blocks = blocksB,
+                flags = flags
+            }.Run();
+
+            var ca = goA.AddComponent<Chunck>();
+            var cb = goB.AddComponent<Chunck>();
+            ca.key = new Vector3Int(13, 1, 10);
+            ca.size = size;
+            ca.blocks = blocksA;
+            cb.key = new Vector3Int(13, 1, 11);
+            cb.size = size;
+            cb.blocks = blocksB;
+
+            var lookupBoth = new Dictionary<Vector3, Chunck>
+            {
+                { new Vector3(ca.key.x, ca.key.y, ca.key.z), ca },
+                { new Vector3(cb.key.x, cb.key.y, cb.key.z), cb }
+            };
+            var lookupAOnly = new Dictionary<Vector3, Chunck>
+            {
+                { new Vector3(ca.key.x, ca.key.y, ca.key.z), ca }
+            };
+
+            VoxelMeshUtility.FillPaddedBlocks(blocksA, new int3(ca.key.x, ca.key.y, ca.key.z), size, lookupBoth, in rule, in columns, in mainIds, in blueIds, paddedWithNeighbor);
+            VoxelMeshUtility.FillPaddedBlocks(blocksA, new int3(ca.key.x, ca.key.y, ca.key.z), size, lookupAOnly, in rule, in columns, in mainIds, in blueIds, paddedProcedural);
+
+            for (int i = 0; i < paddedProcedural.Length; i++)
+                Assert.AreEqual(paddedWithNeighbor[i], paddedProcedural[i], $"MiniPylons seam mismatch across Z=176 at padded index={i}");
+
+            // 5. Atmosphere preset switches and restores cleanly.
+            var atmosphere = new ConfrontationAtmosphere();
+            try
+            {
+                atmosphere.ApplyMiniPylons(null);
+                Assert.IsTrue(RenderSettings.fog);
+                Assert.IsNotNull(RenderSettings.skybox);
+            }
+            finally
+            {
+            atmosphere.Restore();
+            }
+        }
+        finally
+        {
+            Object.DestroyImmediate(goA);
+            Object.DestroyImmediate(goB);
+            columns.Dispose();
+            mainIds.Dispose();
+            blueIds.Dispose();
+            blocksA.Dispose();
+            blocksB.Dispose();
+            flags.Dispose();
+            paddedWithNeighbor.Dispose();
+            paddedProcedural.Dispose();
+        }
+    }
+
+    [Test]
+    public void ColdGlacierTerrain_PreservesShapeAddsCavesTemplesStelesAndSeam()
+    {
+        AllocateProceduralMapData(MapTerrainStyle.ColdGlacier, out var columns, out var mainIds, out var blueIds, out var rule);
+        const int size = 16;
+        int3 originA = new int3(15 * size, 0, 8 * size); // X=240..255, Z=128..143 (slices Central Rotunda & cave walls!)
+        int3 originB = new int3(15 * size, 0, 9 * size); // X=240..255, Z=144..159
+
+        var blocksA = new NativeArray<byte>(size * size * size, Allocator.TempJob);
+        var blocksB = new NativeArray<byte>(size * size * size, Allocator.TempJob);
+        var flags = new NativeArray<byte>(2, Allocator.TempJob);
+        var paddedWithNeighbor = new NativeArray<byte>(18 * 18 * 18, Allocator.TempJob);
+        var paddedProcedural = new NativeArray<byte>(18 * 18 * 18, Allocator.TempJob);
+        var goA = new GameObject("ColdGlacierChunkA");
+        var goB = new GameObject("ColdGlacierChunkB");
+
+        try
+        {
+            // 1. Custom Arctic tile UV cells occupy distinct free slots (no default grass fallback).
+            BlockUVS fallback = BlockUVS.GetBlock(254);
+            Assert.AreNotEqual(fallback.TextureX, BlockUVS.GetBlock((byte)BlockID.ARCTIC_GRANITE).TextureX);
+            Assert.AreNotEqual(fallback.TextureX, BlockUVS.GetBlock((byte)BlockID.ARCTIC_RUNE_STELE).TextureXSide);
+            Assert.AreNotEqual(fallback.TextureX, BlockUVS.GetBlock((byte)BlockID.ARCTIC_GLACIER_ICE).TextureX);
+            Assert.AreNotEqual(fallback.TextureY, BlockUVS.GetBlock((byte)BlockID.ARCTIC_FROST_PAVING).TextureY);
+
+            // 2. Authentic Map.psd bays & untouched mountain flanks remain preserved; spawns stay clear.
+            int[] sx = { 80, 350 };
+            int[] sz = { 58, 58 };
+            for (int s = 0; s < 2; s++)
+            {
+                for (int d = -12; d <= 12; d += 6)
+                {
+                    Assert.AreEqual(6, FindTopSolidY(sx[s] + d, sz[s], 48, in rule, in columns, in mainIds, in blueIds));
+                    Assert.AreEqual(6, FindTopSolidY(sx[s], sz[s] + d, 48, in rule, in columns, in mainIds, in blueIds));
+                }
+            }
+            Assert.GreaterOrEqual(FindTopSolidY(215, 195, 48, in rule, in columns, in mainIds, in blueIds), 28);
+
+            // 3. Central Ridge Cavern Network: Rotunda altar + oculus skylight + E-W & N-S open passages under solid ridge.
+            Assert.AreEqual((byte)BlockID.RIVER_ICE, ColdGlacierTerrain.SampleBlock(248, 7, 132, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreEqual((byte)BlockID.TOMB_SOUL, ColdGlacierTerrain.SampleBlock(246, 11, 132, in rule, in columns, in mainIds, in blueIds));
+            for (int y = 12; y <= 37; y++)
+                Assert.AreEqual(0, ColdGlacierTerrain.SampleBlock(246, y, 132, in rule, in columns, in mainIds, in blueIds), $"Oculus shaft should stay open at y={y}");
+            Assert.AreEqual(0, ColdGlacierTerrain.SampleBlock(210, 11, 132, in rule, in columns, in mainIds, in blueIds)); // E-W tunnel clear
+            Assert.AreNotEqual(0, ColdGlacierTerrain.SampleBlock(210, 26, 132, in rule, in columns, in mainIds, in blueIds)); // Ridge solid above tunnel
+            Assert.AreEqual(0, ColdGlacierTerrain.SampleBlock(248, 11, 200, in rule, in columns, in mainIds, in blueIds)); // N-S gallery clear
+
+            // 4. North Cliff-Cut Temple & Bay Outposts + Steles (showcase hero center around Z=346 stays open).
+            Assert.AreEqual(0, ColdGlacierTerrain.SampleBlock(248, 12, 280, in rule, in columns, in mainIds, in blueIds)); // Open portal doorway
+            Assert.AreEqual((byte)BlockID.ARCTIC_GRANITE, ColdGlacierTerrain.SampleBlock(248, 22, 280, in rule, in columns, in mainIds, in blueIds)); // Portal bridge
+            Assert.AreNotEqual(0, ColdGlacierTerrain.SampleBlock(235, 38, 260, in rule, in columns, in mainIds, in blueIds)); // West tower outer wall
+            Assert.AreNotEqual(0, ColdGlacierTerrain.SampleBlock(261, 38, 260, in rule, in columns, in mainIds, in blueIds)); // East tower outer wall
+            Assert.AreEqual(0, ColdGlacierTerrain.SampleBlock(232, 9, 344, in rule, in columns, in mainIds, in blueIds)); // Showcase podium clear
+            Assert.AreEqual((byte)BlockID.ARCTIC_FROST_PAVING, ColdGlacierTerrain.SampleBlock(128, 7, 216, in rule, in columns, in mainIds, in blueIds));
+            Assert.AreEqual((byte)BlockID.ARCTIC_RUNE_STELE, ColdGlacierTerrain.SampleBlock(128, 11, 216, in rule, in columns, in mainIds, in blueIds)); // Inner shrine altar obelisk
+            Assert.AreEqual(0, ColdGlacierTerrain.SampleBlock(128, 11, 220, in rule, in columns, in mainIds, in blueIds)); // Walkable open promenade inside shrine
+
+            bool sawRuneStele = false;
+            bool sawSoulCrown = false;
+            for (int y = 6; y <= 18; y++)
+            {
+                byte b = ColdGlacierTerrain.SampleBlock(146, y, 132, in rule, in columns, in mainIds, in blueIds);
+                if (b == (byte)BlockID.ARCTIC_RUNE_STELE) sawRuneStele = true;
+                if (b == (byte)BlockID.TOMB_SOUL) sawSoulCrown = true;
+            }
+            Assert.IsTrue(sawRuneStele && sawSoulCrown, "Ancient perimeter stele at (146,132) must contain ARCTIC_RUNE_STELE and TOMB_SOUL crown.");
+
+            // 5. Cross-chunk Burst vs Managed seam parity across Rotunda border Z=144.
+            new GenerateChunkBlocksJob
+            {
+                chunkWorldOrigin = originA,
+                rule = rule,
+                columns = columns,
+                mainIds = mainIds,
+                blueIds = blueIds,
+                blocks = blocksA,
+                flags = flags
+            }.Run();
+
+            new GenerateChunkBlocksJob
+            {
+                chunkWorldOrigin = originB,
+                rule = rule,
+                columns = columns,
+                mainIds = mainIds,
+                blueIds = blueIds,
+                blocks = blocksB,
+                flags = flags
+            }.Run();
+
+            var ca = goA.AddComponent<Chunck>();
+            var cb = goB.AddComponent<Chunck>();
+            ca.key = new Vector3Int(15, 0, 8);
+            ca.size = size;
+            ca.blocks = blocksA;
+            cb.key = new Vector3Int(15, 0, 9);
+            cb.size = size;
+            cb.blocks = blocksB;
+
+            var lookupBoth = new Dictionary<Vector3, Chunck>
+            {
+                { new Vector3(ca.key.x, ca.key.y, ca.key.z), ca },
+                { new Vector3(cb.key.x, cb.key.y, cb.key.z), cb }
+            };
+            var lookupAOnly = new Dictionary<Vector3, Chunck>
+            {
+                { new Vector3(ca.key.x, ca.key.y, ca.key.z), ca }
+            };
+
+            VoxelMeshUtility.FillPaddedBlocks(blocksA, new int3(ca.key.x, ca.key.y, ca.key.z), size, lookupBoth, in rule, in columns, in mainIds, in blueIds, paddedWithNeighbor);
+            VoxelMeshUtility.FillPaddedBlocks(blocksA, new int3(ca.key.x, ca.key.y, ca.key.z), size, lookupAOnly, in rule, in columns, in mainIds, in blueIds, paddedProcedural);
+
+            for (int i = 0; i < paddedProcedural.Length; i++)
+                Assert.AreEqual(paddedWithNeighbor[i], paddedProcedural[i], $"ColdGlacier seam mismatch across Z=144 at padded index={i}");
+
+            // 6. Polar atmosphere preset, shader glow uniform, and localized mist/motes activate and restore cleanly.
+            int coldCenterId = Shader.PropertyToID("_LegacyColdCenter");
+            Vector4 prevCold = Shader.GetGlobalVector(coldCenterId);
+            var atmosphere = new ConfrontationAtmosphere();
+            try
+            {
+                atmosphere.ApplyColdGlacier(null);
+                Assert.IsTrue(RenderSettings.fog);
+                Assert.IsNotNull(RenderSettings.skybox);
+                Assert.Greater(Shader.GetGlobalVector(coldCenterId).w, 0.5f, "_LegacyColdCenter must activate emissive ColdGlacier shader glow.");
+            }
+            finally
+            {
+                atmosphere.Restore();
+                Assert.AreEqual(prevCold, Shader.GetGlobalVector(coldCenterId), "_LegacyColdCenter must be restored on atmosphere shutdown.");
+            }
+        }
+        finally
+        {
+            Object.DestroyImmediate(goA);
+            Object.DestroyImmediate(goB);
+            columns.Dispose();
+            mainIds.Dispose();
+            blueIds.Dispose();
+            blocksA.Dispose();
+            blocksB.Dispose();
+            flags.Dispose();
+            paddedWithNeighbor.Dispose();
+            paddedProcedural.Dispose();
         }
     }
 }

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Legacy.Vehicles;
 using UnityEngine;
 
 public class Projectile : MonoBehaviour
@@ -13,13 +14,15 @@ public class Projectile : MonoBehaviour
     public float SmokeSeed { get; private set; }
 
     Character owner;
+    SkatCraft source;
     Vector3 previous;
     float lifetime;
     static readonly RaycastHit[] Hits = new RaycastHit[32];
     static readonly List<DestructedBlockData> Blocks = new List<DestructedBlockData>(32);
 
-    public void Init(Vector3 dir, Character player)
+    public void Init(Vector3 dir, Character player, SkatCraft vehicle = null)
     {
+        source = vehicle;
         lifetime = 0;
         SmokeSeed = Mathf.Repeat(Time.time * 7.31f + (GetInstanceID() & 255) * .618034f, 1f);
         owner = player;
@@ -27,8 +30,9 @@ public class Projectile : MonoBehaviour
         Team = player.team;
         Direction = dir;
         previous = Origin = transform.position;
-        transform.position += player.characterController.velocity * .05f;
-        ShotFeedback.Instance.Launch(this);
+        if (player.characterController.enabled)
+            transform.position += player.characterController.velocity * .05f;
+        ShotFeedback.Instance.Launch(this, vehicle ? vehicle.Body : null);
     }
 
     void Update()
@@ -55,7 +59,17 @@ public class Projectile : MonoBehaviour
         for (int i = 0; i < count; ++i)
         {
             if (owner && hits[i].collider.transform.IsChildOf(owner.transform)) continue;
+            if (source && source.IsCrewCollider(hits[i].collider.transform)) continue;
+            if (DroppedWeapon.IsDroppedWeaponCollider(hits[i].collider)) continue;
             if (nearest < 0 || hits[i].distance < hits[nearest].distance) nearest = i;
+        }
+        var voxels = SkatFleet.Trace(previous, nearest < 0 ? end : hits[nearest].point, source, out var impact);
+        if (voxels)
+        {
+            voxels.Damage(impact.point, .26f);
+            ShotFeedback.Instance.BlockImpact(this, impact, (byte)BlockID.IRON);
+            Release(impact.point);
+            return;
         }
         if (nearest < 0)
         {
@@ -79,21 +93,32 @@ public class Projectile : MonoBehaviour
                 var target = health.GetComponent<Character>();
                 bool alive = health.Value > 0;
                 health.LastDamager = owner;
+                health.LastDamageInfo = CharacterDeathInfo.FromProjectile(
+                    hit.point, Direction, speed, source != null);
                 health.Value -= damage;
-                if (alive) fx.Impact(this, hit, null, target, health.Value <= 0);
+                if (alive) fx.CharacterImpact(this, hit, target, health.Value <= 0);
                 if (health.Value <= 0) PhysicsExplosioner.Boom(hit.point, 1.1f, 380);
                 break;
             case 9:
+                var center = hit.point - hit.normal * .5f;
                 Blocks.Clear();
                 if (WorldGeneratorInit.Inst)
-                    WorldGeneratorInit.Inst.DestroySphere(hit.point - hit.normal * .5f,
-                        destructionRadius, Blocks, rebuildImmediate: false);
-                fx.Impact(this, hit, Blocks.Count > 0 ? Blocks[0].ID : (byte)0, null, false);
+                    WorldGeneratorInit.Inst.DestroySphere(center, destructionRadius, Blocks, rebuildImmediate: false);
+                // The first voxel in a sphere can be a neighbour. Storage X is offset by one.
+                Vector3 cell = Vector3Int.FloorToInt(center) + Vector3Int.right;
+                byte block = 0;
+                foreach (var removed in Blocks)
+                {
+                    if (removed.pos != cell) continue;
+                    block = removed.ID;
+                    break;
+                }
+                fx.BlockImpact(this, hit, block);
                 break;
             case 10:
                 var debris = hit.transform.gameObject;
                 if (!Grenka.TryRemoveDebris(debris, out byte id)) break;
-                fx.Impact(this, hit, id, null, false, hit.transform);
+                fx.BlockImpact(this, hit, id, hit.transform);
                 Destroy(debris);
                 break;
         }
@@ -103,6 +128,7 @@ public class Projectile : MonoBehaviour
     {
         ShotFeedback.Instance.Stop(this, end);
         owner = null;
+        source = null;
         gameObject.SetActive(false);
     }
 }

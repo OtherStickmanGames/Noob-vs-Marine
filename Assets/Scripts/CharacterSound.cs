@@ -36,6 +36,9 @@ public class CharacterSound : MonoBehaviour
 
     private void Character_Shooted()
     {
+        if (!character || character.IsAnig || !shootSource || singleShoots == null || singleShoots.Length == 0)
+            return;
+
         shootSource.clip = singleShoots[Random.Range(0, singleShoots.Length)];
         shootSource.priority = Random.Range(90, 128);
         shootSource.Play();
@@ -45,6 +48,17 @@ public class CharacterSound : MonoBehaviour
     {
         if (!character || !shootIsLoop)
             return;
+
+        if (character.IsAnig || !shootSource)
+        {
+            if (shootStarted && shootSource)
+            {
+                shootSource.loop = false;
+                shootSource.Stop();
+            }
+            shootStarted = false;
+            return;
+        }
 
         if (!shootStarted)
         {

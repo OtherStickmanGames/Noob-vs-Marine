@@ -253,18 +253,51 @@ internal sealed class ShotMesh
         }
     }
 
+    // Follow the vehicle while the pulse fades. The ring uses the same additive
+    // quads as the existing glow, without spawning separate renderers or lights.
+    public void StationPulse(Transform station, Vector3 axis, Color tint, float t, bool detailed)
+    {
+        var source = station.position + station.up * .8f;
+        if (Vector3.Dot(source - eye, forward) < .2f) return;
+        float fade = 1f - t;
+        float head = 1f - fade * fade;
+        var warm = Color.Lerp(tint, Color.white, .25f);
+        warm.a = fade * fade;
+        Glow(source, .8f + .45f * head, warm);
+        Glow(station.TransformPoint(0, .44f, .53f), .39f, warm);
+        if (!detailed) return;
+
+        var across = Vector3.Cross(station.up, axis).normalized;
+        var upright = Vector3.Cross(axis, across);
+        var middle = source + axis * (.18f + head * .83f);
+        float radius = .17f + .48f * head;
+        tint.a = fade * .9f;
+        const int segments = 12;
+        for (int i = 0; i < segments; i++)
+        {
+            float angle = (i + .5f) * (Mathf.PI * 2f / segments);
+            float co = Mathf.Cos(angle), si = Mathf.Sin(angle);
+            var radial = co * across + si * upright;
+            var tangent = co * upright - si * across;
+            Face(middle + radial * radius, tangent * (.4f * radius), radial * (.08f * fade),
+                tint, 1, -Vector2.one, Vector2.one);
+        }
+    }
+
     public void Glow(Vector3 p, float radius, Color color, bool dust = false)
     {
         Face(p, right * radius, up * radius, color, dust ? 2 : 1, -Vector2.one, Vector2.one);
     }
 
-    public void RubbleDust(Vector3 p, float radius, float seed, float age)
+    public void RubbleDust(Vector3 p, float radius, float seed, float age, Color tint)
     {
         float roll = seed * 6.28f + age * (seed - .5f);
         Vector3 x = right * Mathf.Cos(roll) + up * Mathf.Sin(roll);
         Vector3 y = Vector3.Cross(forward, x);
-        // Red selects the warm, short-lived impact lighting in the smoke atlas pass.
-        Face(p, x * radius, y * radius, new Color(0, 0, seed, .72f), 7, -Vector2.one, Vector2.one, age);
+        x *= radius;
+        y *= radius;
+        Quad(p-x-y, p-x+y, p+x+y, p+x-y, tint, 11, -Vector2.one, Vector2.one,
+            age, age, startDepth: seed, endDepth: seed);
     }
 
     public void Chip(Vector3 p, float radius, Quaternion rotation, Color color)

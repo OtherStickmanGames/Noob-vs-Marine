@@ -31,6 +31,7 @@ public class UI : MonoBehaviour
 
     Color labelColor;
     string completeLabel;
+    bool playAgainTriggered;
 
     private void Awake()
     {
@@ -70,15 +71,19 @@ public class UI : MonoBehaviour
 
     private void PlayAgain_Clicked()
     {
+        if (playAgainTriggered)
+            return;
+
+        playAgainTriggered = true;
+        if (btnPlayAgain != null)
+            btnPlayAgain.interactable = false;
+
 #if UNITY_WEBGL
         YG.YandexGame.FullscreenShow();
 #endif
 
-        WorldGeneratorInit.MapIdx++;
-        if (WorldGeneratorInit.MapIdx >= WorldGeneratorInit.Inst.maps.Length)
-        {
-            WorldGeneratorInit.MapIdx = 0;
-        }
+        var maps = WorldGeneratorInit.Inst != null ? WorldGeneratorInit.Inst.maps : null;
+        WorldGeneratorInit.AdvanceMap(maps);
 
         UnityEngine.SceneManagement.SceneManager.LoadScene(0);
     }

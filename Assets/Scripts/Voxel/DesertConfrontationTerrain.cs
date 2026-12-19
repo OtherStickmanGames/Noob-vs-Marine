@@ -10,7 +10,12 @@ namespace Legacy.Voxel
         HeightmapDefault = 0,
         DesertCanyonConfrontation = 1,
         NoVariantsGorge = 2,
-        RedRockCanyon = 3
+        RedRockCanyon = 3,
+        Tomb = 4,
+        MoonlitValley = 5,
+        MiniPylons = 6,
+        ColdGlacier = 7,
+        JungleShrine = 8
     }
 
     // Stored in MapColumnData.blockKind for DesertCanyonConfrontation columns.
