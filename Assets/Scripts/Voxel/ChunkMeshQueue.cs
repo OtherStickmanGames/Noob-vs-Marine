@@ -43,6 +43,14 @@ namespace Legacy.Voxel
         public bool HasPendingWork =>
             (meshQueue.IsCreated && meshQueue.Length > 0) || meshRoutine != null;
 
+        public bool IsChunkPending(int3 key)
+        {
+            if (meshQueued.IsCreated && meshQueued.Contains(key))
+                return true;
+
+            return meshRoutine != null && activeRoutineKey.Equals(key);
+        }
+
         public void CompletePendingJobs()
         {
             if (hasActiveBake)

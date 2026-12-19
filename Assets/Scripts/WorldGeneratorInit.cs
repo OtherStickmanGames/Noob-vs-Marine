@@ -6,7 +6,7 @@ using Unity.Jobs;
 using Unity.Mathematics;
 using UnityEngine;
 
-public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
+public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, VoxelStructuralIntegritySystem.IWorldHost
 {
     [SerializeField] public MapData[] maps;
     public Material mat;
@@ -26,6 +26,10 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
     [Min(1f)] public float startupFrameBudgetMs = 14f;
     [Min(1f)] public float runtimeFrameBudgetMs = 16.6f;
 
+    [Header("Structural Integrity")]
+    public bool enableStructuralIntegrity = true;
+    public VoxelStructuralSettings structuralSettings = VoxelStructuralSettings.Default;
+
     public Dictionary<Vector3, Chunck> chuncks = new Dictionary<Vector3, Chunck>();
 
     public static WorldGeneratorInit Inst;
@@ -35,6 +39,15 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
     public int MapWidth => worldRule.mapWidth;
     public int MapDepth => worldRule.mapHeight;
     public VoxelFoliageLayer FoliageLayer => foliageLayer;
+    public VoxelStructuralIntegritySystem StructuralIntegrity => structuralIntegrity;
+
+    int VoxelStructuralIntegritySystem.IWorldHost.ChunkSize => size;
+    int VoxelStructuralIntegritySystem.IWorldHost.MapWidth => worldRule.mapWidth;
+    int VoxelStructuralIntegritySystem.IWorldHost.MapHeight => worldRule.mapHeight;
+    int VoxelStructuralIntegritySystem.IWorldHost.WallTopY => worldRule.wallTopY;
+    bool VoxelStructuralIntegritySystem.IWorldHost.AnchorOuterWalls => true;
+    Material VoxelStructuralIntegritySystem.IWorldHost.SharedMaterial => mat;
+    Transform VoxelStructuralIntegritySystem.IWorldHost.FragmentParent => transform;
 
     const string MapIdxPrefKey = "mapIdx";
     const string PrevMapIdxPrefKey = "mapPrevIdx";
@@ -63,6 +76,7 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
     NativeList<Color32> colorsScratch;
 
     ChunkMeshQueue meshQueue;
+    VoxelStructuralIntegritySystem structuralIntegrity;
 
     readonly List<Vector3Int> chunkBuildQueue = new List<Vector3Int>();
     readonly HashSet<Vector3Int> chunkBuildQueuedKeys = new HashSet<Vector3Int>();
@@ -90,6 +104,7 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
     private void Update()
     {
         FrameBudget.RunPriorityWorks();
+        structuralIntegrity?.Tick();
     }
 
     private void LateUpdate()
@@ -122,6 +137,12 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
             meshQueue = null;
         }
 
+        if (structuralIntegrity != null)
+        {
+            structuralIntegrity.Dispose();
+            structuralIntegrity = null;
+        }
+
         foreach (var kv in chuncks)
         {
             if (kv.Value != null)
@@ -152,6 +173,11 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
             meshQueue.Dispose();
             meshQueue = null;
         }
+        if (structuralIntegrity != null)
+        {
+            structuralIntegrity.Dispose();
+            structuralIntegrity = null;
+        }
 
         chunkBuildQueue.Clear();
         chunkBuildQueuedKeys.Clear();
@@ -168,6 +194,8 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
         EnqueueWorldChunkCoordinates();
 
         meshQueue = new ChunkMeshQueue(this);
+        if (enableStructuralIntegrity)
+            structuralIntegrity = new VoxelStructuralIntegritySystem(this, structuralSettings);
 
         var priorityWorks = new[]
         {
@@ -471,6 +499,7 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
             {
                 Chunck chunck = InstantiateChunkObject(chunkKey, origin, blocks);
                 chuncks.Add(dictKey, chunck);
+                structuralIntegrity?.NotifyChunkCreated(new int3(chunkKey.x, chunkKey.y, chunkKey.z));
 
                 if (BuildAndUploadChunkMesh(chunck, out Mesh builtMesh, out bool hasGeometry) && hasGeometry)
                 {
@@ -662,6 +691,7 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
 
         int radiusSq = radius * radius;
         foliageLayer?.BeginBlast(center);
+        structuralIntegrity?.BeginEditBatch();
         try
         {
             for (int xRange = -radius; xRange <= radius; xRange++)
@@ -691,8 +721,13 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
         }
         finally
         {
+            structuralIntegrity?.EndEditBatch(center, radius, recordBlast: radius >= 2);
             foliageLayer?.EndBlast();
         }
+
+        structuralIntegrity?.DamageFragmentsInSphere(center, radius, destroyedBlocks);
+        if (radius >= 2)
+            structuralIntegrity?.ApplyExplosionImpulseToFragments(center, radius);
 
         if (rebuildImmediate)
             FlushImmediateDirtyKeys();
@@ -708,6 +743,7 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
 
         int radiusSq = radius * radius;
         foliageLayer?.BeginBlast(center);
+        structuralIntegrity?.BeginEditBatch();
         try
         {
             for (int xRange = -radius; xRange <= radius; xRange++)
@@ -733,8 +769,13 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
         }
         finally
         {
+            structuralIntegrity?.EndEditBatch(center, radius, recordBlast: radius >= 2);
             foliageLayer?.EndBlast();
         }
+
+        structuralIntegrity?.DamageFragmentsInCylinder(center, radius, height, destroyedBlocks);
+        if (radius >= 2)
+            structuralIntegrity?.ApplyExplosionImpulseToFragments(center, radius);
 
         if (rebuildImmediate)
             FlushImmediateDirtyKeys();
@@ -768,6 +809,7 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
         });
 
         chunck.SetBlock(xLocal, yLocal, zLocal, 0);
+        structuralIntegrity?.NotifyBlockDestroyed(blockPosX, wy, wz);
         BlockRemoved?.Invoke(blockPosX, wy, wz);
 
         if (rebuildImmediate)
@@ -792,6 +834,45 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
         {
             meshQueue.QueueBlockEdit(new int3(cx, cy, cz), xLocal, yLocal, zLocal, size);
         }
+    }
+
+    public bool ClearBlockFromDetach(int bx, int by, int bz, bool queueMesh)
+    {
+        if (size <= 0 || by < 1 || bx < 0 || bx >= worldRule.mapWidth || bz < 0 || bz >= worldRule.mapHeight)
+            return false;
+
+        int cx = VoxelChunkVolume.FloorDiv(bx, size);
+        int cy = VoxelChunkVolume.FloorDiv(by, size);
+        int cz = VoxelChunkVolume.FloorDiv(bz, size);
+
+        if (!chuncks.TryGetValue(new Vector3(cx, cy, cz), out Chunck chunk) || chunk == null || !chunk.blocks.IsCreated)
+            return false;
+
+        int lx = bx - (cx * size);
+        int ly = by - (cy * size);
+        int lz = bz - (cz * size);
+        if (chunk.GetBlock(lx, ly, lz) == 0)
+            return false;
+
+        chunk.SetBlock(lx, ly, lz, 0);
+        if (queueMesh && meshQueue != null)
+        {
+            if (lx > 0 && lx < size - 1 && ly > 0 && ly < size - 1 && lz > 0 && lz < size - 1)
+                meshQueue.QueueMesh(new int3(cx, cy, cz));
+            else
+                meshQueue.QueueBlockEdit(new int3(cx, cy, cz), lx, ly, lz, size);
+        }
+        return true;
+    }
+
+    public bool IsChunkMeshPending(int3 key)
+    {
+        return meshQueue != null && meshQueue.IsChunkPending(key);
+    }
+
+    public void NotifyBlockRemovedEvent(int bx, int by, int bz)
+    {
+        BlockRemoved?.Invoke(bx, by, bz);
     }
 
     void FlushImmediateDirtyKeys()
@@ -873,6 +954,7 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner
 
         Chunck created = InstantiateChunkObject(chunkKey, origin, blocks);
         chuncks.Add(dictKey, created);
+        structuralIntegrity?.NotifyChunkCreated(new int3(chunkKey.x, chunkKey.y, chunkKey.z));
 
         if (BuildAndUploadChunkMesh(created, out Mesh builtMesh, out bool hasGeometry) && hasGeometry)
         {

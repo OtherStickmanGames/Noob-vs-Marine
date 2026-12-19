@@ -116,6 +116,31 @@ public class Projectile : MonoBehaviour
                 fx.BlockImpact(this, hit, block);
                 break;
             case 10:
+            case 11:
+                var fragment = hit.collider.GetComponentInParent<Legacy.Voxel.VoxelFragment>();
+                if (fragment != null)
+                {
+                    Blocks.Clear();
+                    byte hitId = fragment.DestroySphereAtHit(hit.point, hit.normal, destructionRadius, Blocks);
+                    if (fragment.IsActiveFragment)
+                    {
+                        var si = WorldGeneratorInit.Inst ? WorldGeneratorInit.Inst.StructuralIntegrity : null;
+                        if (si != null)
+                        {
+                            var s = si.Settings;
+                            fragment.ApplyProjectileImpulse(hit.point, Direction, speed, damage, source != null, s.shotImpulse, s.maxLinearSpeed, s.maxAngularSpeed);
+                            if (destructionRadius >= 2)
+                                si.ApplyExplosionImpulseToFragments(hit.point, destructionRadius);
+                        }
+                        else
+                        {
+                            fragment.ApplyProjectileImpulse(hit.point, Direction, speed, damage, source != null);
+                        }
+                    }
+                    if (hitId != 0)
+                        fx.BlockImpact(this, hit, hitId);
+                    break;
+                }
                 var debris = hit.transform.gameObject;
                 if (!Grenka.TryRemoveDebris(debris, out byte id)) break;
                 fx.BlockImpact(this, hit, id, hit.transform);

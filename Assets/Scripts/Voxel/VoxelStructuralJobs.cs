@@ -322,7 +322,7 @@ namespace Legacy.Voxel
     /// Equivalent in exactness to BFS for reachability and full-component enumeration, but dives downward in O(height)
     /// when a voxel sits on terrain instead of flooding a full 3D sphere around it.
     /// </summary>
-    [BurstCompile]
+    [BurstCompile(CompileSynchronously = true)]
     public struct WorldConnectivityStepJob : IJob
     {
         [ReadOnly] public VoxelChunkVolume volume;
@@ -523,7 +523,7 @@ namespace Legacy.Voxel
     /// <summary>
     /// Computes tight bounding box, material-weighted center of mass, and populates a compact fragment grid.
     /// </summary>
-    [BurstCompile]
+    [BurstCompile(CompileSynchronously = true)]
     public struct ExtractIslandToGridJob : IJob
     {
         [ReadOnly] public NativeList<PendingDetachBlock> blocks;
@@ -596,7 +596,7 @@ namespace Legacy.Voxel
     /// directional face shading, 4-corner Voxel AO, diagonal flips, and Unity LH clockwise winding.
     /// Local voxel (x, y, z) spans [gridOriginLocal + (x, y, z), gridOriginLocal + (x+1, y+1, z+1)].
     /// </summary>
-    [BurstCompile]
+    [BurstCompile(CompileSynchronously = true)]
     public struct GenerateFragmentMeshJob : IJob
     {
         public int3 dims;
@@ -1032,7 +1032,7 @@ namespace Legacy.Voxel
     /// If the exact decomposition exceeds maxColliders, falls back to spatial cell bounding boxes so PhysX
     /// always stays bounded while covering every surviving solid voxel.
     /// </summary>
-    [BurstCompile]
+    [BurstCompile(CompileSynchronously = true)]
     public struct BuildFragmentCollidersJob : IJob
     {
         public int3 dims;
@@ -1241,7 +1241,7 @@ namespace Legacy.Voxel
     /// Batched 6-connected component labeling for a damaged dynamic VoxelFragment.
     /// Splits a fragment cleanly into independent physical pieces while respecting per-batch expansion limits.
     /// </summary>
-    [BurstCompile]
+    [BurstCompile(CompileSynchronously = true)]
     public struct FragmentConnectivityStepJob : IJob
     {
         public int3 dims;
