@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
+using Legacy.Vehicles;
+using Surface = BlockImpactSettings.Surface;
 
 [DefaultExecutionOrder(500)]
 public sealed class ShotFeedback : MonoBehaviour
@@ -15,7 +17,7 @@ public sealed class ShotFeedback : MonoBehaviour
         Shake = PlayerPrefs.GetInt(ShakeKey, 1) != 0;
     }
 
-    enum Kind { Flash, Spark, Chip, Dust, Tail, EmberTail, Smoke, ShoulderFlash, RubbleDust }
+    enum Kind { Flash, Spark, Chip, Tail, EmberTail, Smoke, ShoulderFlash, RubbleDust, StationPulse, HullSmoke, HullSpark }
     const float FireLength = 12f;
     const float SmokeLifetime = .20f;
     struct Particle
@@ -25,20 +27,25 @@ public sealed class ShotFeedback : MonoBehaviour
         public Color color;
         public float radius, birth, duration, smokeSeed;
         public bool mine;
+        public SkatVoxels station;
     }
 
     readonly Particle[] particles = new Particle[480];
     BlockFragments fragments;
     readonly List<Projectile> flying = new List<Projectile>(128);
     readonly System.Random random = new System.Random(737);
-    int count, autoLevel = 2, stableSeconds;
+    int count, autoLevel = 2, stableSeconds, hullCount;
     float elapsed;
     int frames;
     bool hadEffects;
     ShotMesh batch;
     Camera view;
     ShotImpulse impulse;
-    AudioSource fractureSound;
+    BlockImpactSettings materials;
+    BlockImpactAudio impactAudio;
+    SkatShotAudio skatShotAudio;
+    readonly int[] available = new int[256];
+    readonly int[] selected = new int[256];
     ShotHud hud;
     int Level => Quality == 0 ? autoLevel : Quality;
 
@@ -48,11 +55,9 @@ public sealed class ShotFeedback : MonoBehaviour
         ReadSettings();
         batch = new ShotMesh(transform);
         fragments = new BlockFragments();
-        fractureSound = gameObject.AddComponent<AudioSource>();
-        fractureSound.playOnAwake = false;
-        fractureSound.priority = 65;
-        fractureSound.clip = Resources.Load<AudioClip>("BlockBreak");
-        if (fractureSound.clip) fractureSound.clip.LoadAudioData();
+        materials = Resources.Load<BlockImpactSettings>("BlockImpactSettings");
+        impactAudio = new BlockImpactAudio(transform);
+        skatShotAudio = new SkatShotAudio(transform);
     }
 
     void Start()
@@ -66,7 +71,7 @@ public sealed class ShotFeedback : MonoBehaviour
         if (Instance == this) Instance = null;
         batch?.Dispose();
         fragments?.Dispose();
-        if (fractureSound) Destroy(fractureSound);
+        skatShotAudio?.Dispose();
         if (impulse) Destroy(impulse);
     }
 
@@ -115,13 +120,23 @@ public sealed class ShotFeedback : MonoBehaviour
         return v.z > 55 ? 1 : Mathf.Max(1, Level - (v.z > 25 ? 1 : 0));
     }
 
-    public void Launch(Projectile shot)
+    public void Launch(Projectile shot, SkatVoxels station = null)
     {
         flying.Add(shot);
         if (shot.Mine)
         {
             if (hud) hud.Kick();
             if (impulse) impulse.Kick();
+        }
+        if (station)
+        {
+            station.BeginPulse();
+            skatShotAudio?.Play(shot.Origin, view, shot.Mine);
+            int level = Detail(shot.Origin, shot.Mine);
+            if (level > 0)
+                Add(Kind.StationPulse, shot.Origin, shot.Direction, Tint(shot.Team), 1,
+                    SkatVoxels.PulseDuration, shot.Mine, station: station);
+            return;
         }
         int detail = Detail(shot.Origin, shot.Mine);
         if (detail == 0) return;
@@ -195,14 +210,59 @@ public sealed class ShotFeedback : MonoBehaviour
             batch.Smoke(shot.Origin, span, length, 0, tint, shot.SmokeSeed, Level, shot.Mine);
     }
 
-    public void Explosion(Vector3 p)
+    int FragmentBudget(bool mine)
     {
-        if (impulse && view) impulse.Blast(Mathf.Clamp01(1 - Vector3.Distance(p, view.transform.position) / 18));
+        int limit = Level == 1 ? 64 : Level == 2 ? 128 : 256;
+        return Mathf.Max(0, limit - fragments.Count - (mine ? 0 : 24));
     }
 
-    // null is a non-block hit. Zero is terrain where no voxel was removed.
-    public void Impact(Projectile shot, RaycastHit hit, byte? block, Character target, bool killed,
-        Transform looseBlock = null)
+    public void Explosion(Vector3 p, List<DestructedBlockData> blocks, Character owner)
+    {
+        if (impulse && view) impulse.Blast(Mathf.Clamp01(1 - Vector3.Distance(p, view.transform.position) / 18));
+        if (!materials || blocks.Count == 0) return;
+        bool mine = owner && GameManager.Single.player && GameManager.Single.player.Character == owner;
+        int detail = Detail(p, mine);
+        int budget = Mathf.Min(blocks.Count, Mathf.Min(12 * detail, FragmentBudget(mine)));
+        System.Array.Clear(available, 0, available.Length);
+        foreach (var block in blocks) available[block.ID]++;
+
+        // Distribute a fixed fragment budget by material, carrying the rounding error forward.
+        int dominant = 0, total = 0, assigned = 0;
+        for (int id = 1; id < available.Length; id++)
+        {
+            if (available[id] == 0) continue;
+            if (available[id] > available[dominant]) dominant = id;
+            total += available[id];
+            int end = Mathf.RoundToInt((float)total * budget / blocks.Count);
+            selected[id] = end - assigned;
+            assigned = end;
+        }
+        impactAudio.Play(materials.ForBlock((byte)dominant), p, view, mine);
+        if (budget == 0) return;
+
+        // Sample actual removed cells without shuffling the list used for physical debris.
+        foreach (var block in blocks)
+        {
+            byte id = block.ID;
+            if (selected[id] == 0 || random.Next(available[id]--) >= selected[id]) continue;
+            selected[id]--;
+            var surface = materials.ForBlock(id);
+            Vector3 cell = block.pos + new Vector3(-.5f, .5f, .5f);
+            Vector3 radial = cell - p;
+            radial.y = Range(.8f, 2.4f) + Mathf.Abs(radial.y) * .55f;
+            Vector3 direction = radial.normalized;
+            Vector3 origin = Vector3.Lerp(p, cell, .74f);
+            if (surface.count > 0 && surface != materials.indestructible)
+                fragments.Emit(origin, direction, -direction, id, surface, 1, blast: true);
+            if (random.Next(10) < surface.dustDensity)
+                Add(Kind.RubbleDust, origin, direction * Range(1.2f, 2.8f), surface.dustColor,
+                    surface.dustRadius * 1.25f, surface.dustLifetime * 1.4f, mine, Range(0, 1));
+            if (random.Next(16) < surface.sparks)
+                Add(Kind.Spark, origin, direction * Range(11, 21), surface.flashColor, .038f, .17f, mine);
+        }
+    }
+
+    public void CharacterImpact(Projectile shot, RaycastHit hit, Character target, bool killed)
     {
         bool mine = shot.Mine;
         if (target && mine && target.team != shot.Team && hud) hud.Confirm(killed);
@@ -213,34 +273,14 @@ public sealed class ShotFeedback : MonoBehaviour
         bool marine = IsMarine(shot);
         Color light = marine ? Ember : Tint(shot.Team);
         Color chip = target ? Tint(target.team) : new Color(.56f,.44f,.31f);
-        bool heavy = marine && block > 0;
-        if (block > 0)
-        {
-            var axis = fragments.Emit(hit.point, hit.normal, shot.Direction, block.Value, heavy, looseBlock);
-            if (heavy) BreakBlock(p, hit.normal, axis, mine, detail);
-        }
         Add(Kind.Flash, p, Vector3.zero, light, killed ? .95f : marine ? .72f : .52f, marine ? .072f : .095f, mine);
         if (marine)
             Add(Kind.Flash, p, hit.normal * 1.5f, HotCore, .38f, .05f, mine);
-        if (!target && !heavy && detail > 1)
-            Add(Kind.Dust, p, hit.normal * .7f + Vector3.up * .46f,
-                new Color(.65f,.55f,.44f,.48f), .78f, .34f, mine);
-        int sparks = heavy ? 5 + detail * 2 : detail * 2;
-        for (int i = 0; i < sparks; ++i)
+        for (int i = 0; i < detail * 2; ++i)
         {
             Vector3 direction = (hit.normal * 1.2f + Scatter()).normalized;
-            if (heavy)
-            {
-                // Hot splinters race across the surface ahead of the slower chunks.
-                Vector3 tangent = Vector3.ProjectOnPlane(direction, hit.normal).normalized;
-                direction = (tangent + hit.normal * Range(.14f, .8f)).normalized;
-                Add(Kind.Spark, p, direction * Range(12, 23), i % 3 == 0 ? HotCore : Ember,
-                    Range(.019f, .046f), Range(.065f, .13f), mine);
-                continue;
-            }
-            if (!block.HasValue)
-                Add(Kind.Chip, p, direction * Range(2,6) + Vector3.up, chip,
-                    Range(.035f,.093f), Range(.22f,.46f), mine);
+            Add(Kind.Chip, p, direction * Range(2,6) + Vector3.up, chip,
+                Range(.035f,.093f), Range(.22f,.46f), mine);
             if (marine)
                 Add(Kind.Spark, p, direction * Range(8,16), i % 2 == 0 ? HotCore : Ember, .048f, Range(.085f,.16f), mine);
             else if (i <= detail)
@@ -248,43 +288,108 @@ public sealed class ShotFeedback : MonoBehaviour
         }
     }
 
-    void BreakBlock(Vector3 p, Vector3 normal, Vector3 axis, bool mine, int detail)
+    public void BlockImpact(Projectile shot, RaycastHit hit, byte block, Transform looseBlock = null)
     {
-        if (mine && view)
+        if (!materials) return;
+        var surface = materials.ForBlock(block);
+        bool mine = shot.Mine;
+        impactAudio.Play(surface, hit.point, view, mine);
+        int detail = Detail(hit.point, mine);
+        if (detail == 0) return;
+
+        bool broken = surface != materials.indestructible;
+        Vector3 normal = hit.normal;
+        Vector3 p = hit.point + normal * .045f;
+        Vector3 axis = normal;
+        if (broken)
         {
-            float distance = Vector3.Distance(view.transform.position, p);
-            if (impulse) impulse.Fracture(Mathf.Clamp01(1 - distance / 32f));
-            if (fractureSound.clip)
-            {
-                fractureSound.pitch = Range(.91f, 1.08f);
-                fractureSound.volume = .82f / (1 + distance * .038f);
-                fractureSound.Play();
-            }
+            int amount = surface.count;
+            if (block == 36) amount *= 2;
+            if (!mine && detail < 3) amount = Mathf.CeilToInt(amount * (.4f + .2f * detail));
+            axis = fragments.Emit(hit.point, normal, shot.Direction, block, surface,
+                Mathf.Min(amount, FragmentBudget(mine)), looseBlock);
+            if (mine && impulse && view)
+                impulse.Fracture(Mathf.Clamp01(1 - Vector3.Distance(view.transform.position, p) / 32f));
         }
 
-        // Central vent and offset lobes stay behind the solid debris.
-        Add(Kind.RubbleDust, p, axis * .72f, Color.white, .98f, .36f, mine, Range(0, 1));
-        int lobes = mine ? 5 : detail + 1;
+        Add(Kind.Flash, p, Vector3.zero, surface.flashColor, broken ? .72f : .42f, .072f, mine);
+        Add(Kind.Flash, p, normal * 1.5f, Color.Lerp(surface.flashColor, Color.white, .6f), .33f, .05f, mine);
+        Dust(surface, p, normal, axis, mine, detail);
+        int sparks = Mathf.RoundToInt(surface.sparks * (.55f + .15f * detail));
+        for (int i = 0; i < sparks; i++)
+        {
+            Vector3 tangent = Vector3.ProjectOnPlane(Scatter(), normal).normalized;
+            Vector3 direction = (tangent + normal * Range(.14f,.8f)).normalized;
+            Color color = i % 3 == 0 ? Color.Lerp(surface.flashColor, Color.white, .55f) : surface.flashColor;
+            Add(Kind.Spark, p, direction * Range(12,23), color, Range(.019f,.046f), Range(.065f,.16f), mine);
+        }
+    }
+
+    void Dust(Surface surface, Vector3 p, Vector3 normal, Vector3 axis, bool mine, int detail)
+    {
+        int amount = surface.dustDensity;
+        if (!mine || detail == 1) amount = Mathf.Min(amount, detail + 2);
+        if (amount == 0) return;
+        Add(Kind.RubbleDust, p, axis * .72f, surface.dustColor, surface.dustRadius,
+            surface.dustLifetime, mine, Range(0, 1));
         float angle = Range(0, 360);
         Quaternion facing = Quaternion.FromToRotation(Vector3.forward, normal);
-        for (int i = 0; i < lobes; i++)
+        for (int i = 0; i < amount - 1; i++)
         {
-            float a = (angle + i * 360f / lobes + Range(-14, 14)) * Mathf.Deg2Rad;
+            float a = (angle + i * 360f / (amount - 1) + Range(-14, 14)) * Mathf.Deg2Rad;
             Vector3 radial = facing * new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0);
             Add(Kind.RubbleDust, p + radial * .14f, radial * Range(.51f, 1.08f) + axis * Range(.25f, .72f),
-                Color.white, Range(.42f, .72f), Range(.22f, .39f), mine, Range(0, 1));
+                surface.dustColor, surface.dustRadius * Range(.42f,.72f),
+                surface.dustLifetime * Range(.62f,1.1f), mine, Range(0,1));
         }
     }
 
     float Range(float low, float high) => Mathf.Lerp(low, high, (float)random.NextDouble());
     Vector3 Scatter() => new Vector3(Range(-1,1), Range(-1,1), Range(-1,1));
 
-    void Add(Kind kind, Vector3 p, Vector3 velocity, Color color, float size, float life, bool mine, float smokeSeed = 0)
+    // All vehicles share the existing world-space batch and a small, separate
+    // allowance. Never consume the slots reserved for player feedback.
+    internal int VehicleDetail(Vector3 point)
+    {
+        if (!view || Time.timeScale <= 0 || (view.transform.position - point).sqrMagnitude > 75 * 75)
+            return 0;
+        return Detail(point, false);
+    }
+
+    internal void HullSparks(Vector3 p, Vector3 outward, bool impact)
+    {
+        int detail = VehicleDetail(p);
+        if (detail == 0 || (detail == 1 && !impact)) return;
+        int n = impact ? detail * 2 + 1 : detail;
+        for (int i = 0; i < n; i++)
+        {
+            var velocity = (outward + Scatter() * 1.1f + Vector3.up * .9f).normalized * Range(3, 8);
+            Add(Kind.HullSpark, p, velocity, i % 3 == 0 ? HotCore : Ember, Range(.022f,.045f),
+                Range(.13f,.32f), false);
+        }
+    }
+
+    internal void HullSmoke(Vector3 p, Vector3 drift, bool severe)
+    {
+        var color = severe ? new Color(.14f,.135f,.14f,.93f) : new Color(.34f,.37f,.40f,.62f);
+        var velocity = drift + Vector3.up * Range(1.3f, 1.85f) + Scatter() * .24f;
+        Add(Kind.HullSmoke, p, velocity, color, severe ? .9f : .62f,
+            severe ? Range(1.1f,1.5f) : Range(.75f,1.15f), false, smokeSeed: Range(0,.999f));
+    }
+
+    void Add(Kind kind, Vector3 p, Vector3 velocity, Color color, float size, float life, bool mine,
+        float smokeSeed = 0, SkatVoxels station = null)
     {
         int limit = Level == 1 ? 100 : Level == 2 ? 240 : particles.Length;
         if (count >= limit - (mine ? 0 : 32)) return;
+        if (kind == Kind.HullSmoke || kind == Kind.HullSpark)
+        {
+            if (hullCount >= (Level == 1 ? 14 : Level == 2 ? 36 : 68)) return;
+            hullCount++;
+        }
         particles[count++] = new Particle { kind = kind, position = p, velocity = velocity,
-            color = color, radius = size, duration = life, birth = Time.time, smokeSeed = smokeSeed, mine = mine };
+            color = color, radius = size, duration = life, birth = Time.time, smokeSeed = smokeSeed,
+            mine = mine, station = station };
     }
 
     void LateUpdate()
@@ -303,7 +408,15 @@ public sealed class ShotFeedback : MonoBehaviour
             float t = age / f.duration;
             if (t >= 1)
             {
+                if (f.kind == Kind.HullSpark || f.kind == Kind.HullSmoke) hullCount--;
                 particles[i] = particles[--count];
+                particles[count] = default;
+                continue;
+            }
+            if (f.kind == Kind.StationPulse)
+            {
+                if (f.station && f.station.CanOperate)
+                    batch.StationPulse(f.station.Turret, f.velocity, f.color, t, Level > 1);
                 continue;
             }
             if (f.kind == Kind.Smoke)
@@ -327,11 +440,21 @@ public sealed class ShotFeedback : MonoBehaviour
                     batch.Chip(p, f.radius * (1 - t*t), Quaternion.Euler(f.velocity * (16 + 89*age)), c);
                     break;
                 case Kind.Flash: batch.Glow(p, f.radius * (.75f + t), c); break;
-                case Kind.Dust: batch.Glow(p, f.radius * (.35f + t), c, true); break;
+                case Kind.HullSpark:
+                    var velocity = f.velocity + Physics.gravity * age;
+                    p += Physics.gravity * (.5f * age * age);
+                    batch.Ribbon(p - velocity * .029f, p, f.radius * (1f - .55f * t), c);
+                    break;
+                case Kind.HullSmoke:
+                    p += Vector3.up * (.22f * t * t);
+                    c.a = f.color.a * Mathf.Clamp01(t * 9f);
+                    // Reuse the volumetric atlas after the impact-flash phase.
+                    batch.RubbleDust(p, f.radius * (.32f + .85f * t), f.smokeSeed, .28f + t * .72f, c);
+                    break;
                 case Kind.RubbleDust:
                     float expansion = 1 - fade * fade * fade;
                     p = f.position + f.velocity * expansion + Vector3.up * (.27f * t * t);
-                    batch.RubbleDust(p, f.radius * (.24f + .76f * expansion), f.smokeSeed, t);
+                    batch.RubbleDust(p, f.radius * (.24f + .76f * expansion), f.smokeSeed, t, f.color);
                     break;
                 case Kind.Spark: batch.Ribbon(p - f.velocity * .023f, p, f.radius, c); break;
                 case Kind.Tail:
