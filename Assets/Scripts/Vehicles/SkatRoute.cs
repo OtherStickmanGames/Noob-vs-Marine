@@ -1,346 +1,401 @@
-using System.Collections.Generic;
+using Legacy.Voxel;
+using Stopwatch = System.Diagnostics.Stopwatch;
+using Unity.Burst;
+using Unity.Collections;
+using Unity.Jobs;
+using Unity.Mathematics;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Legacy.Vehicles
 {
-    // Incremental A* over the live solid columns. Infantry owns the navigator's
-    // search job, so a driver shares only the terrain and its edit history.
     internal sealed partial class SkatRoute
     {
-        const int Step = 3, MaxVisits = 4096;
-        const int Radius = 4; // 3.36-block turning radius plus centre rounding
-        static readonly Vector3 Margin = new Vector3(Radius, 0, Radius);
-        struct Visit
-        {
-            public Vector3Int cell;
-            public int parent;
-            public float cost, rank;
-            public sbyte lane;
-        }
+        static readonly ProfilerMarker AllocateMarker = new("Skat.Route.Allocate");
+        static readonly ProfilerMarker StartMarker = new("Skat.Route.Start");
+        static readonly ProfilerMarker AcceptMarker = new("Skat.Route.AcceptPath");
+        static readonly ProfilerMarker RefineMarker = new("Skat.Route.BeginRefinement");
+        static readonly ProfilerMarker LandingMarker = new("Skat.Route.DropOff");
+        static readonly ProfilerMarker LaneMarker = new("Skat.Route.LaneClear");
+        static readonly ProfilerMarker RevalidateMarker = new("Skat.Route.Revalidate");
 
-        readonly List<Visit> visits = new List<Visit>(512);
-        readonly Dictionary<Vector3Int, float> best = new Dictionary<Vector3Int, float>(512);
-        readonly List<int> heap = new List<int>(256);
-        readonly List<Vector3> points = new List<Vector3>(96);
-        Vector3 goal, avoid, departure;
-        SkatOrders recovery;
-        bool refining;
-        Vector3Int damagedStart;
+        static readonly Vector3 Margin = Vector3.one * 4;
+        Search search;
+        SurfaceNavigator source;
         int revision;
-        public int Count => points.Count;
-        public Vector3 this[int index] => points[index];
-        public bool Searching => heap.Count != 0;
+        bool queued, ready;
+        internal bool ClearSmall;
+        internal Vector3 StartForward;
+        public bool AlignedStart => search.entryHeading != Wide && IsPassage(1);
+        public int Count => Searching || !search.path.IsCreated ? 0 : search.path.Length;
+        // The job emitted the path from the goal back to the start.
+        Link At(int i) => search.path[search.path.Length - 1 - i];
+        public Vector3 this[int i] => At(i).point;
+        public bool Searching { get; private set; }
+        public bool Exhausted { get; private set; }
         public int ReachedZone { get; private set; }
 
-        // A one-block adjustment just before a turn can be the only line
-        // through a gap. Do not smooth that turn back across the missing floor.
-        public bool TightTurn(int i)
+        // All drivers read the same live columns. Schedule their limited slices
+        // together and release the read locks before any subsequent terrain edit.
+        internal sealed class Batch
         {
-            if (i <= 0 || i + 1 >= Count) return false;
-            var a = points[i] - points[i - 1];
-            var b = points[i + 1] - points[i];
-            return (a.sqrMagnitude < 5 || b.sqrMagnitude < 5) && Mathf.Abs(a.x*b.z - a.z*b.x) > .1f;
+            static readonly ProfilerMarker Marker = new("Skat.RouteBatch");
+            static readonly ProfilerMarker BakeMarker = new("Skat.Route.BakeHull");
+            static readonly ProfilerMarker RunMarker = new("Skat.Route.RunSingle");
+            static readonly ProfilerMarker ScheduleMarker = new("Skat.Route.Schedule");
+            static readonly ProfilerMarker CompleteMarker = new("Skat.Route.Complete");
+            const double TargetMs = .65;
+            const int Slice = 200;
+            readonly int[] parallelWork = new int[SkatFleet.MaxVehicles + 1];
+            public double LastMilliseconds { get; private set; }
+            readonly SkatRoute[] requests = new SkatRoute[SkatFleet.MaxVehicles];
+            int count;
+            NativeArray<ulong> shapes;
+            // Lane and landing checks are short synchronous Burst jobs. A single
+            // result slot is reused on the main thread outside the search jobs.
+            NativeReference<int> scratch;
+            internal NativeReference<int> Scratch
+            {
+                get
+                {
+                    if (!scratch.IsCreated) scratch = new NativeReference<int>(Allocator.Persistent);
+                    return scratch;
+                }
+            }
+            internal NativeArray<ulong> Shapes
+            {
+                get
+                {
+                    if (shapes.IsCreated) return shapes;
+                    using var sample = BakeMarker.Auto();
+                    shapes = new NativeArray<ulong>(96, Allocator.Persistent);
+                    new BakeHull { masks = shapes }.Schedule(shapes.Length, 4).Complete();
+                    return shapes;
+                }
+            }
+
+            internal void Add(SkatRoute r)
+            {
+                if (r.queued) return;
+                for (int i = 0; i < count; i++)
+                    if (requests[i] == r) { r.queued = true; return; }
+                if (count == requests.Length) return;
+                r.queued = true;
+                requests[count++] = r;
+            }
+
+            public void Flush()
+            {
+                if (count == 0) return;
+                using var sample = Marker.Auto();
+                long start = Stopwatch.GetTimestamp();
+                bool busy = FrameBudget.LeftMs < TargetMs;
+                int limit = math.min(480, 1200 / count);
+                int available = parallelWork[count];
+                if (available == 0) available = limit;
+                if (busy) available = math.min(available, 480 / count);
+                JobHandle pending = default;
+                bool scheduled = false;
+                try
+                {
+                    using var dispatch = (count == 1 ? RunMarker : ScheduleMarker).Auto();
+                    var nav = Pathfinder.Single ? Pathfinder.Single.Navigator : null;
+                    for (int i = 0; i < count; i++)
+                    {
+                        var r = requests[i];
+                        if (!r.queued || !r.Searching || !ReferenceEquals(r.source, nav)) continue;
+                        r.search.slice++;
+                        if (count == 1)
+                        {
+                            // No parallelism to exploit. Check the clock between
+                            // short Burst runs and reserve time for the last one.
+                            r.search.budget = Slice;
+                            for (int j = 0; j < 7; j++)
+                            {
+                                r.search.Run();
+                                if (busy || r.search.heap.Length == 0 ||
+                                    (Stopwatch.GetTimestamp() - start) * FrameBudget.MsPerTick >= TargetMs * .5) break;
+                            }
+                        }
+                        else
+                        {
+                            r.search.budget = available;
+                            var job = r.search.Schedule();
+                            pending = scheduled ? JobHandle.CombineDependencies(pending, job) : job;
+                            scheduled = true;
+                        }
+                        r.ready = true;
+                    }
+                }
+                finally
+                {
+                    using (CompleteMarker.Auto())
+                        pending.Complete();
+                    for (int i = 0; i < count; i++)
+                    {
+                        requests[i].queued = false;
+                        requests[i] = null;
+                    }
+                    LastMilliseconds = (Stopwatch.GetTimestamp() - start) * FrameBudget.MsPerTick;
+                    if (scheduled && !busy)
+                    {
+                        if (LastMilliseconds > TargetMs * .75) parallelWork[count] = math.max(48, available * 3 / 4);
+                        else if (LastMilliseconds < TargetMs * .45) parallelWork[count] = math.min(limit, available + 12);
+                    }
+                    count = 0;
+                }
+            }
+
+            public void Dispose()
+            {
+                if (shapes.IsCreated) shapes.Dispose();
+                if (scratch.IsCreated) scratch.Dispose();
+            }
+        }
+
+        void Allocate()
+        {
+            if (search.visits.IsCreated) return;
+            using var sample = AllocateMarker.Auto();
+            const Allocator a = Allocator.Persistent;
+            search.visits = new NativeList<Visit>(MaxVisits, a);
+            search.heap = new NativeList<int>(MaxVisits, a);
+            search.best = new NativeHashMap<int4, float>(MaxVisits, a);
+            search.profiles = new NativeArray<ProfileSample>(1024, a);
+            search.path = new NativeList<Link>(128, a);
+            search.result = new NativeReference<int>(a);
+        }
+
+        public void Dispose()
+        {
+            Reset();
+            if (!search.visits.IsCreated) return;
+            search.visits.Dispose();
+            search.heap.Dispose();
+            search.best.Dispose();
+            search.profiles.Dispose();
+            search.path.Dispose();
+            search.result.Dispose();
+            search = default;
         }
 
         public void Reset()
         {
-            heap.Clear();
-            points.Clear();
-            lanes.Clear();
-            visits.Clear();
-            best.Clear();
-            damagedStart = default;
-            recovery = null;
+            Searching = ready = queued = Exhausted = false;
+            if (search.path.IsCreated) search.path.Clear();
+            source = null;
+            search.damaged = default;
+            search.avoid = default;
         }
 
-        // A possible deck elevation must be supported at every column within
-        // one step, with three free blocks above it. Combining bit masks keeps
-        // separate levels under bridges and roofs instead of taking the top.
-        static bool Profile(SurfaceField field, int x, int z, ref int y)
+        void ClearQueue()
         {
-            if (x < Radius || z < Radius || x + Radius >= field.width || z + Radius > field.depth)
-                return false;
-            ulong levels = SurfaceField.Range(y - 1, y + 2);
-            ulong occupied = 0;
-            for (int k = z - Radius; k < z + Radius; k++)
-            for (int i = x - Radius; i < x + Radius; i++)
-            {
-                ulong b = field.Blocks(i, k);
-                occupied |= b;
-                levels &= (b << 1) | (b << 2);
-                if (levels == 0) return false;
-            }
-            return Floor(levels, occupied, ref y);
-        }
-
-        static bool Floor(ulong levels, ulong occupied, ref int y)
-        {
-            levels &= (occupied << 1) & ~(occupied | (occupied >> 1) | (occupied >> 2));
-            if (levels == 0) return false;
-            if ((levels & (1UL << y)) == 0)
-                y += (levels & (1UL << (y + 1))) != 0 ? 1 : -1;
-            return true;
+            search.visits.Clear();
+            search.heap.Clear();
+            search.best.Clear();
+            search.path.Clear();
         }
 
         public void Begin(SurfaceNavigator nav, Vector3 position, Vector3 destination, Vector3 obstacle)
             => Start(nav, position, destination, obstacle, null);
 
-        public void BeginRecovery(SurfaceNavigator nav, Vector3 position, SkatOrders orders)
-            => Start(nav, position, default, Vector3.zero, orders);
+        public void BeginRecovery(SurfaceNavigator nav, Vector3 position, SkatOrders orders, Vector3 obstacle)
+            => Start(nav, position, default, obstacle, orders);
 
-        void Start(SurfaceNavigator nav, Vector3 position, Vector3 destination, Vector3 obstacle, SkatOrders alternatives)
+        public void BeginDispatch(SurfaceNavigator nav, Vector3 position, SkatOrders orders)
+            => Start(nav, position, default, Vector3.zero, orders, true);
+
+        void Start(SurfaceNavigator nav, Vector3 position, Vector3 destination, Vector3 obstacle,
+            SkatOrders alternatives, bool pickup = false)
         {
+            using var sample = StartMarker.Auto();
             Reset();
-            recovery = alternatives;
-            refining = recovery != null;
-            goal = destination;
-            avoid = obstacle;
+            var batch = SkatFleet.Routes;
+            if (batch == null) return;
+            Allocate();
+            ClearQueue();
+            source = nav;
             revision = nav.Revision;
-            departure = position - Vector3.up * SkatMotor.Clearance;
-            var p = Vector3Int.RoundToInt(departure);
-            int y = p.y;
-            if (Profile(nav.field, p.x, p.z, ref y)) p.y = y;
-            else if (!nav.field.Supported((Vector3)p)) return;
-            else damagedStart = p;
-            if (recovery == null && !HasDropOff(nav.field, p, goal)) return;
-            if (recovery != null && float.IsInfinity(recovery.RecoveryDistance(departure, departure, out _))) return;
-            Push(p, -1, 0);
-        }
-
-        // Try the cheap coarse samples first. A surviving landing can sit
-        // entirely between two rows of the original three-block lattice.
-        internal static bool HasDropOff(SurfaceField field, Vector3Int start, Vector3 goal)
-        {
-            int nearX = start.x + Step * Mathf.RoundToInt((goal.x - start.x) / Step);
-            int nearZ = start.z + Step * Mathf.RoundToInt((goal.z - start.z) / Step);
-            for (int x = nearX - Step; x <= nearX + Step; x += Step)
-            for (int z = nearZ - Step; z <= nearZ + Step; z += Step)
+            search.road = new Road(nav.field, ClearSmall, batch.Shapes);
+            search.departure = position - Vector3.up * SkatMotor.Clearance;
+            search.avoid = obstacle;
+            search.recovery = alternatives != null;
+            search.refining = false;
+            search.pickup = pickup;
+            search.entryHeading = Wide;
+            search.goals.Clear();
+            int3 p = (int3)math.round(search.departure);
+            if (!search.road.Profile(p.x, p.z, ref p.y))
             {
-                int y = Mathf.RoundToInt(goal.y);
-                if (Profile(field, x, z, ref y) && (new Vector3(x, y, z) - goal).sqrMagnitude <= 16f)
-                    return true;
-            }
-            var centre = Vector3Int.RoundToInt(goal);
-            for (int x = centre.x - 4; x <= centre.x + 4; x++)
-            for (int z = centre.z - 4; z <= centre.z + 4; z++)
-            {
-                int y = centre.y;
-                if ((new Vector3(x, goal.y, z) - goal).sqrMagnitude <= 16f &&
-                    Profile(field, x, z, ref y) && (new Vector3(x, y, z) - goal).sqrMagnitude <= 16f)
-                    return true;
-            }
-            return false;
-        }
-
-        // A hole opened under the parked corner. Permit only the pre-existing
-        // unsupported area behind the direction of retreat, never a new gap.
-        bool Retreat(SurfaceField field, int x, int z, int y)
-        {
-            int dx = x - damagedStart.x, dz = z - damagedStart.z;
-            if (damagedStart == default || y != damagedStart.y ||
-                Mathf.Abs(dx) >= 2 * Radius || Mathf.Abs(dz) >= 2 * Radius) return false;
-            ulong solid = SurfaceField.Range(y - 2, y);
-            ulong clear = SurfaceField.Range(y, y + 3);
-            for (int k = z - Radius; k < z + Radius; k++)
-            for (int i = x - Radius; i < x + Radius; i++)
-            {
-                ulong column = field.Blocks(i, k);
-                if ((column & clear) != 0) return false;
-                if ((column & solid) != 0) continue;
-                float rx = i + .5f - damagedStart.x, rz = k + .5f - damagedStart.z;
-                if (Mathf.Abs(rx) > Radius || Mathf.Abs(rz) > Radius ||
-                    rx * dx + rz * dz >= 0 || (i == x && k == z)) return false;
-            }
-            return true;
-        }
-
-        // Check every intervening column, including on diagonals and shortcuts.
-        bool AwayFromTraffic(Vector3 a, Vector3 b, bool following)
-        {
-            float dx = b.x - a.x, dz = b.z - a.z;
-            // Moving bodies are not voxels. Measure the continuous segment
-            // against the obstruction, reserving extra space when planning.
-            // Following allows tracking error but keeps two full turning radii.
-            if (avoid != Vector3.zero)
-            {
-                float rx = a.x - avoid.x, rz = a.z - avoid.z;
-                float dot = rx * dx + rz * dz;
-                if (dot < 0)
+                // Pedestrian footing directly under the centre is not required
+                // for a hovercraft already aligned on a sloping strip.
+                if (!TryAlignedStart(destination, ref p))
                 {
-                    float t = Mathf.Min(1f, -dot / (dx * dx + dz * dz));
-                    float distance = following ? 7f : 8.5f;
-                    rx += t * dx;
-                    rz += t * dz;
-                    if (rx * rx + rz * rz < distance * distance) return false;
+                    if (!nav.field.Supported(p)) return;
+                    search.damaged = p;
                 }
             }
-            return true;
-        }
-
-        bool Trace(SurfaceField field, Vector3 a, Vector3 b, out int y, bool following = false)
-        {
-            y = default;
-            return AwayFromTraffic(a, b, following) && LaneClear(field, a, b, out y, this);
-        }
-
-        // A pull-off needs full support, without a stale obstacle or the A* exception
-        // for a damaged departure point. Both paths sample the same turning envelope.
-        internal static bool LaneClear(SurfaceField field, Vector3 a, Vector3 b, out int y, SkatRoute route = null)
-        {
-            float dx = b.x - a.x, dz = b.z - a.z;
-            int n = Mathf.Max(1, Mathf.CeilToInt(Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dz))));
-            y = Mathf.RoundToInt(a.y);
-            for (int i = 1; i <= n; i++)
+            if (alternatives == null)
             {
-                float t = (float)i / n;
-                int x = Mathf.RoundToInt(a.x + t * dx), z = Mathf.RoundToInt(a.z + t * dz);
-                if (!Profile(field, x, z, ref y) && (route == null || !route.Retreat(field, x, z, y))) return false;
+                if (!HasDropOff(nav.field, new Vector3Int(p.x, p.y, p.z), destination, ClearSmall)) return;
+                search.goals.Add(destination);
             }
-            return true;
+            else
+            {
+                search.goals.Add(alternatives.RecoveryHome);
+                foreach (var zone in alternatives.RecoveryZones) search.goals.Add(zone);
+            }
+            search.start = new int4(2 * p.x, p.y, 2 * p.z, Wide);
+            if (search.entryHeading != Wide) search.start.xz = Half(search.departure);
+            Searching = true;
         }
 
-        public bool Clear(SurfaceField field, Vector3 start, Vector3 end, bool following = false) =>
-            Trace(field, start, end, out int y, following) && Mathf.Abs(y - end.y) <= 1;
-
-        public bool Valid(SurfaceNavigator nav, int next)
+        bool TryAlignedStart(Vector3 destination, ref int3 p)
         {
-            if (revision == nav.Revision) return true;
-            for (int i = Mathf.Max(1, next); i < Count; i++)
-            {
-                var a = points[i - 1];
-                var b = points[i];
-                if (nav.Changed(Vector3.Min(a, b) - Margin, Vector3.Max(a, b) + Margin, revision) &&
-                    !(IsPassage(i) ? PassageClear(nav.field, i) : Clear(nav.field, a, b))) return false;
-            }
-            revision = nav.Revision;
+            // A standalone query assumes a straight departure towards its
+            // destination. Drivers supply the actual hull direction.
+            float2 axis = StartForward == Vector3.zero
+                ? ((float3)destination).xz - search.departure.xz : ((float3)StartForward).xz;
+            int h = ((int)math.round(math.atan2(axis.y, axis.x) * (4 / math.PI))) & 7;
+            var dir = math.normalize((float2)Dir(h));
+            var half = Half(search.departure);
+            if (math.dot(dir, math.normalizesafe(axis)) < .999f ||
+                math.abs(math.dot(new float2(-dir.y, dir.x), search.departure.xz - .5f * (float2)half)) > .08f)
+                return false;
+            int level = p.y;
+            if (!search.road.StepMask(half, h, ref level)) return false;
+            p.y = level;
+            search.entryHeading = h;
             return true;
         }
 
         public void Advance(SurfaceNavigator nav)
         {
-            double until = Time.realtimeSinceStartupAsDouble + .00085;
-            for (int n = 0; Searching && n < 24; n++)
+            if (!Searching || queued) return;
+            if (source != nav) { Reset(); return; }
+            if (ready)
             {
-                if (n > 0 && Time.realtimeSinceStartupAsDouble >= until) break;
-                if (visits.Count >= MaxVisits) { heap.Clear(); break; }
-                int index = Pop();
-                var node = visits[index];
-                var p = node.cell;
-                if (node.cost > best[p]) continue;
-                int zone = -1;
-                bool reached = recovery == null ? ((Vector3)p - goal).sqrMagnitude <= 16f :
-                    recovery.RecoveryDistance(departure, p, out zone) <= (zone < 0 ? 4 : 10);
-                if (reached)
+                ready = false;
+                if (search.path.Length > 0)
                 {
-                    ReachedZone = zone;
-                    for (int i = index; i >= 0; i = visits[i].parent)
+                    using var sample = AcceptMarker.Auto();
+                    Searching = false;
+                    ReachedZone = search.result.Value;
+                    if (Count > 1 && !IsPassage(1))
                     {
-                        points.Add(visits[i].cell);
-                        lanes.Add(visits[i].lane);
+                        var first = At(0);
+                        first.point = search.departure;
+                        search.path[Count - 1] = first;
                     }
-                    points.Reverse();
-                    lanes.Reverse();
-                    if (points.Count > 1 && !IsPassage(1)) points[0] = departure;
-                    heap.Clear();
-                    if (!Valid(nav, 1)) points.Clear();
+                    if (!Valid(nav, 1)) Reset();
                     return;
                 }
-
-                // Near a broken edge the centre may have to move just one
-                // column sideways to find the only supported crossing.
-                if (!Expand(nav.field, index, Step) && refining) Expand(nav.field, index, 1);
-            }
-
-            // Keep the normal search budget for long roads and tunnels. Mixing in
-            // all one-block offsets up front can exhaust it along an intact wall.
-            // Only retry an exhausted search, once, with the same clearance rules.
-            if (!Searching && !refining && visits.Count > 0)
-            {
-                var start = visits[0].cell;
-                visits.Clear();
-                best.Clear();
-                refining = true;
-                Push(start, -1, 0);
-            }
-        }
-
-        bool Expand(SurfaceField field, int index, int step)
-        {
-            var node = visits[index];
-            var p = node.cell;
-            // Rounding the origin can invent a free diagonal on the first turn.
-            Vector3 from = node.parent < 0 ? departure : (Vector3)p;
-            var previous = node.parent >= 0 ? visits[node.parent].cell : p;
-            bool open = true;
-            for (int dz = -step; dz <= step; dz += step)
-            for (int dx = -step; dx <= step; dx += step)
-            {
-                if (dx == 0 && dz == 0) continue;
-                // Do not cross a missing corner on a single diagonal sample.
-                // Align with the surviving row before entering the narrow span.
-                var q = new Vector3Int(p.x + dx, p.y, p.z + dz);
-                if (step == 1 && dx != 0 && dz != 0)
+                if (search.heap.Length == 0)
                 {
-                    int height = p.y;
-                    if (!Profile(field, q.x, q.z, ref height)) TryPassage(field, index, dx, dz);
-                    continue;
+                    if (search.refining)
+                    {
+                        Searching = false;
+                        // Hitting the node cap or excluding temporary traffic
+                        // does not prove that the craft has no other way out.
+                        Exhausted = search.visits.Length < MaxVisits && math.all(search.avoid == 0);
+                        return;
+                    }
+                    using var refine = RefineMarker.Auto();
+                    ClearQueue();
+                    search.refining = true;
                 }
-                if (!Trace(field, from, q, out int y))
+            }
+            SkatFleet.Routes?.Add(this);
+        }
+
+        public bool TightTurn(int i)
+        {
+            if (i <= 0 || i + 1 >= Count) return false;
+            var a = this[i] - this[i - 1];
+            var b = this[i + 1] - this[i];
+            return (a.sqrMagnitude < 5 || b.sqrMagnitude < 5) && Mathf.Abs(a.x * b.z - a.z * b.x) > .1f;
+        }
+
+        [BurstCompile]
+        struct Landing : IJob
+        {
+            [ReadOnly] public Road road;
+            public float3 goal;
+            public int2 start;
+            public NativeReference<int> result;
+            public void Execute()
+            {
+                int3 centre = (int3)math.round(goal);
+                for (int pass = 0; pass < 2; pass++)
                 {
-                    if (step == 1) TryPassage(field, index, dx, dz);
-                    open = false;
-                    continue;
+                    int step = pass == 0 ? 3 : 1, r = pass == 0 ? 3 : 4;
+                    int2 origin = pass == 0 ? start + 3 * (int2)math.round((goal.xz - start) / 3f) : centre.xz;
+                    for (int x = origin.x - r; x <= origin.x + r; x += step)
+                    for (int z = origin.y - r; z <= origin.y + r; z += step)
+                    {
+                        int y = centre.y;
+                        if (math.distancesq(new float2(x, z), goal.xz) <= 16 && road.Profile(x, z, ref y) &&
+                            math.distancesq(new float3(x, y, z), goal) <= 16)
+                        {
+                            result.Value = 1;
+                            return;
+                        }
+                    }
                 }
-                q.y = y;
-                float cost = node.cost + (dx == 0 || dz == 0 ? step : step * 1.414214f);
-                if (node.parent >= 0 && (System.Math.Sign(p.x - previous.x) != System.Math.Sign(dx) ||
-                    System.Math.Sign(p.z - previous.z) != System.Math.Sign(dz))) cost += 1.1f;
-                cost += Mathf.Abs(y - p.y) * .4f;
-                if (best.TryGetValue(q, out float known) && known <= cost) continue;
-                Push(q, index, cost);
+                result.Value = 0;
             }
-            return open;
         }
 
-        // Store parent indices, not copies of entire paths. Reuse all buffers
-        // between edits and skip stale heap entries on removal.
-        void Push(Vector3Int cell, int parent, float cost, sbyte lane = 0)
+        internal static bool HasDropOff(SurfaceField field, Vector3Int start, Vector3 goal, bool armed = false)
         {
-            best[cell] = cost;
-            int index = visits.Count;
-            float distance = recovery == null ? Vector3.Distance(cell, goal) :
-                recovery.RecoveryDistance(departure, cell, out _);
-            float rank = cost + 1.15f * distance;
-            visits.Add(new Visit { cell = cell, parent = parent, cost = cost, rank = rank, lane = lane });
-            int i = heap.Count;
-            heap.Add(index);
-            while (i > 0)
-            {
-                int up = (i - 1) / 2;
-                if (visits[heap[up]].rank <= rank) break;
-                heap[i] = heap[up];
-                i = up;
-            }
-            heap[i] = index;
+            using var sample = LandingMarker.Auto();
+            var result = SkatFleet.Routes.Scratch;
+            new Landing { road = new Road(field, armed, SkatFleet.Routes.Shapes), goal = goal,
+                start = new int2(start.x, start.z), result = result }.Run();
+            return result.Value != 0;
         }
 
-        int Pop()
+        [BurstCompile]
+        struct LaneProbe : IJob
         {
-            int first = heap[0], last = heap[heap.Count - 1];
-            heap.RemoveAt(heap.Count - 1);
-            if (heap.Count == 0) return first;
-            int i = 0;
-            while (2 * i + 1 < heap.Count)
+            [ReadOnly] public Road road;
+            public float3 a, b;
+            public int3 damaged;
+            public NativeReference<int> result;
+            public void Execute() => result.Value = road.Lane(a, b, damaged, out int y) ? y : -1;
+        }
+
+        internal static bool LaneClear(SurfaceField field, Vector3 a, Vector3 b, out int y, SkatRoute route = null)
+        {
+            using var sample = LaneMarker.Auto();
+            var batch = SkatFleet.Routes;
+            var result = batch.Scratch;
+            new LaneProbe
             {
-                int child = 2 * i + 1;
-                if (child + 1 < heap.Count && visits[heap[child + 1]].rank < visits[heap[child]].rank)
-                    child++;
-                if (visits[last].rank <= visits[heap[child]].rank) break;
-                heap[i] = heap[child];
-                i = child;
+                road = new Road(field, route != null && route.ClearSmall, batch.Shapes),
+                a = a, b = b, damaged = route == null ? default : route.search.damaged, result = result
+            }.Run();
+            y = result.Value;
+            return y >= 0;
+        }
+
+        public bool Clear(SurfaceField field, Vector3 start, Vector3 end, bool following = false) =>
+            Away(start, end, search.avoid, following ? 7 : 8.5f) &&
+            LaneClear(field, start, end, out int y, this) && Mathf.Abs(y - end.y) <= 1;
+
+        public bool Valid(SurfaceNavigator nav, int next)
+        {
+            if (revision == nav.Revision) return true;
+            using var sample = RevalidateMarker.Auto();
+            for (int i = Mathf.Max(1, next); i < Count; i++)
+            {
+                var a = this[i - 1];
+                var b = this[i];
+                if (nav.Changed(Vector3.Min(a, b) - Margin, Vector3.Max(a, b) + Margin, revision) &&
+                    !(IsPassage(i) ? PassageClear(nav.field, i) : Clear(nav.field, a, b))) return false;
             }
-            heap[i] = last;
-            return first;
+            revision = nav.Revision;
+            return true;
         }
     }
 }

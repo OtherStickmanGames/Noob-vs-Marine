@@ -248,8 +248,7 @@ namespace Legacy.Voxel
 
         static void ApplyColliderState(Chunck chunk, Mesh builtMesh, bool hasGeometry)
         {
-            if (chunk.renderer != null)
-                chunk.renderer.enabled = hasGeometry;
+            chunk.SetGeometryState(hasGeometry);
 
             if (chunk.meshFilter != null)
                 chunk.meshFilter.sharedMesh = hasGeometry ? builtMesh : null;

@@ -5,6 +5,44 @@ using UnityEngine;
 
 namespace Legacy.Voxel
 {
+    public readonly struct FragmentEffect
+    {
+        public readonly Vector3 point, normal;
+        public readonly byte block;
+        public readonly int blocks;
+        public readonly float impactSpeed;
+        public const int TinyLimit = 2;
+        public bool Tiny => blocks <= TinyLimit;
+
+        public FragmentEffect(Vector3 point, Vector3 normal, byte block, int blocks, float impactSpeed = 0)
+        {
+            this.point = point;
+            this.normal = normal;
+            this.block = block;
+            this.blocks = blocks;
+            this.impactSpeed = impactSpeed;
+        }
+    }
+
+    // Snapshot the hit before the pooled projectile is reused and connectivity jobs finish.
+    public readonly struct VoxelProjectileHit
+    {
+        public readonly Vector3 point;
+        public readonly Vector3 direction;
+        public readonly float scale;
+
+        public VoxelProjectileHit(Vector3 point, Vector3 direction, float speed, int damage, bool heavy)
+        {
+            this.point = point;
+            this.direction = direction.sqrMagnitude < 1e-6f ? Vector3.zero : direction.normalized;
+            float speedFactor = Mathf.Clamp(speed / 100f, 0.5f, 3.0f);
+            float damageFactor = Mathf.Clamp(damage / 10f, 0.5f, 4.0f);
+            scale = Mathf.Lerp(1f, speedFactor, 0.45f)
+                * Mathf.Lerp(1f, damageFactor, 0.35f)
+                * (heavy ? 1.65f : 1f);
+        }
+    }
+
     /// <summary>
     /// Pooled dynamic physics object representing a detached voxel island (tree canopy, bridge span, tower shard, etc.).
     /// Preserves full voxel data in a reusable NativeList so projectiles and explosions continue carving blocks
@@ -56,6 +94,7 @@ namespace Legacy.Voxel
         internal int solidCount;
         internal float totalWeight;
         internal int poolGeneration;
+        internal int poolSlot, colliderRevision, colliderEditVersion;
         internal int editVersion;
         internal bool isActive;
         internal bool queuedForProcessing;
@@ -64,6 +103,9 @@ namespace Legacy.Voxel
         internal bool needsColliderRebuild;
         internal float spawnTime;
         internal float expiresAt;
+        internal Vector3 cutLocal, cutNormalLocal;
+        internal byte cutBlock, contactMaterial;
+        bool landed;
 
         internal readonly List<BoxCollider> activeColliders = new List<BoxCollider>(8);
 
@@ -160,31 +202,24 @@ namespace Legacy.Voxel
             float maxLinearSpeed = DefaultMaxLinearSpeed,
             float maxAngularSpeed = DefaultMaxAngularSpeed)
         {
-            if (!IsActiveFragment || body == null || body.isKinematic || baseImpulse <= 0f)
-                return false;
+            var hit = new VoxelProjectileHit(worldHitPoint, shotDirection, shotSpeed, shotDamage, isHeavyShot);
+            return ApplyProjectileImpulse(hit, baseImpulse, maxLinearSpeed, maxAngularSpeed, addLift: true);
+        }
 
-            if (shotDirection.sqrMagnitude < 1e-6f)
+        internal bool ApplyProjectileImpulse(in VoxelProjectileHit hit, float baseImpulse,
+            float maxLinearSpeed, float maxAngularSpeed, bool addLift)
+        {
+            if (!IsActiveFragment || body == null || body.isKinematic || baseImpulse <= 0f || hit.direction == Vector3.zero)
                 return false;
 
             float mass = ComputeTargetMass();
             if (!Mathf.Approximately(body.mass, mass))
                 body.mass = mass;
 
-            Vector3 dir = shotDirection.normalized;
-            // Subtle upward lift breaks ground static friction so small/medium debris can hop and roll naturally.
-            dir = (dir + (Vector3.up * 0.12f)).normalized;
-
-            float speedFactor = Mathf.Clamp(shotSpeed / 100f, 0.5f, 3.0f);
-            float damageFactor = Mathf.Clamp(shotDamage / 10f, 0.5f, 4.0f);
-            float heavyScale = isHeavyShot ? 1.65f : 1.0f;
-
-            float rawImpulse = baseImpulse
-                * Mathf.Lerp(1f, speedFactor, 0.45f)
-                * Mathf.Lerp(1f, damageFactor, 0.35f)
-                * heavyScale;
-
-            float cappedImpulse = Mathf.Min(rawImpulse, MaxDeltaSpeedPerShot * mass);
-            ApplyClampedImpulseAtPosition(dir * cappedImpulse, worldHitPoint, maxLinearSpeed, maxAngularSpeed);
+            // Only existing debris needs help overcoming ground friction. Detach along the actual shot.
+            Vector3 dir = addLift ? (hit.direction + Vector3.up * 0.12f).normalized : hit.direction;
+            float cappedImpulse = Mathf.Min(baseImpulse * hit.scale, MaxDeltaSpeedPerShot * mass);
+            ApplyClampedImpulseAtPosition(dir * cappedImpulse, hit.point, maxLinearSpeed, maxAngularSpeed);
             return true;
         }
 
@@ -393,8 +428,15 @@ namespace Legacy.Voxel
                     });
                 }
                 OnVoxelsModified(notifySystem: true);
+                removed = 1;
             }
 
+            if (removed > 0 && hitId != 0 && IsActiveFragment)
+            {
+                cutLocal = localHitPoint;
+                cutNormalLocal = localNormal;
+                cutBlock = hitId;
+            }
             return hitId;
         }
 
@@ -517,6 +559,7 @@ namespace Legacy.Voxel
                         if (id == 0)
                             continue;
 
+                        if (removed == 0) RememberCut(x, y, z, id);
                         blocks[idx] = 0;
                         solidCount--;
                         totalWeight -= VoxelMaterialWeight.GetDensity(id);
@@ -602,6 +645,7 @@ namespace Legacy.Voxel
                         if ((dx * dx) + (dz * dz) > rSq)
                             continue;
 
+                        if (removed == 0) RememberCut(x, y, z, id);
                         blocks[idx] = 0;
                         solidCount--;
                         totalWeight -= VoxelMaterialWeight.GetDensity(id);
@@ -626,6 +670,38 @@ namespace Legacy.Voxel
                 OnVoxelsModified(notifySystem);
 
             return removed;
+        }
+
+        void RememberCut(int x, int y, int z, byte id)
+        {
+            cutLocal = gridOriginLocal + new Vector3(x + .5f, y + .5f, z + .5f);
+            cutNormalLocal = transform.InverseTransformDirection(Vector3.up);
+            cutBlock = id;
+        }
+
+        void OnCollisionEnter(Collision collision)
+        {
+            // Ignore initial resting contacts, scrapes and subsequent bounces.
+            if (landed || solidCount <= FragmentEffect.TinyLimit || !IsActiveFragment || owner == null || body.isKinematic ||
+                collision.gameObject.layer != LayerMask.NameToLayer("Ground")) return;
+            float strongest = 0;
+            ContactPoint contact = default;
+            for (int i = 0; i < Mathf.Min(4, collision.contactCount); i++)
+            {
+                var c = collision.GetContact(i);
+                if (c.normal.y < .35f) continue;
+                float speed = Mathf.Abs(Vector3.Dot(collision.relativeVelocity, c.normal));
+                if (speed <= strongest) continue;
+                contact = c;
+                strongest = speed;
+            }
+            if (strongest < 3.5f) return;
+            landed = true;
+            Vector3 inside = contact.point + contact.normal * .15f;
+            Vector3 local = Quaternion.Inverse(body.rotation) * (inside - body.position) - gridOriginLocal;
+            byte id = GetLocalBlock(Mathf.FloorToInt(local.x), Mathf.FloorToInt(local.y), Mathf.FloorToInt(local.z));
+            owner.EmitFragmentEffect(new FragmentEffect(contact.point, contact.normal,
+                id == 0 ? contactMaterial : id, solidCount, strongest));
         }
 
         void OnVoxelsModified(bool notifySystem)
@@ -655,6 +731,8 @@ namespace Legacy.Voxel
         internal void ResetForPool()
         {
             isActive = false;
+            landed = false;
+            cutBlock = contactMaterial = 0;
             queuedForProcessing = false;
             needsSplitCheck = false;
             needsMeshRebuild = false;

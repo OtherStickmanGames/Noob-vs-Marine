@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using StarterAssets;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Legacy.Vehicles
@@ -8,6 +9,17 @@ namespace Legacy.Vehicles
     [DefaultExecutionOrder(150)]
     public sealed class VehicleSeat : MonoBehaviour
     {
+        static readonly ProfilerMarker PlanEntryMarker = new("Skat.Seat.PlanEntry");
+        static readonly ProfilerMarker AttachMarker = new("Skat.Seat.Attach");
+        static readonly ProfilerMarker SelectExitMarker = new("Skat.Seat.SelectExit");
+        static readonly ProfilerMarker LateUpdateMarker = new("Skat.Seat.LateUpdate");
+        static readonly ProfilerMarker PoseMarker = new("Skat.Seat.Pose");
+        static readonly ProfilerMarker TorsoMarker = new("Skat.Seat.Torso");
+        static readonly ProfilerMarker LegIKMarker = new("Skat.Seat.LegIK");
+        static readonly ProfilerMarker ArmIKMarker = new("Skat.Seat.ArmIK");
+        static readonly ProfilerMarker EjectMarker = new("Skat.Seat.Eject");
+        static readonly ProfilerMarker DetachMarker = new("Skat.Seat.Detach");
+
         static readonly Dictionary<Character, VehicleSeat> Crew = new();
         readonly Dictionary<Collider, LayerMask> hitMasks = new();
         readonly Collider[] obstacles = new Collider[32];
@@ -109,6 +121,7 @@ namespace Legacy.Vehicles
             if (!Intact || !(IsDriver ? body.CanDrive : body.CanOperate)) return Entry.Damaged;
             if (craft.Motor.Speed > 1.5f) return Entry.Moving;
             if (For(actor) || actor.IsStun || actor.IsAnig || actor.grenkaThrowing) return Entry.Busy;
+            using var sample = PlanEntryMarker.Auto();
             if (!HasHold(-1) && !HasHold(1)) return Entry.NoHold;
             if (!craft.CanBoard(actor, this)) return Entry.Hostile;
 
@@ -178,6 +191,7 @@ namespace Legacy.Vehicles
         {
             result = PlanEntry(actor, out float entrySide, out var entryPoint);
             if (result != Entry.Walk && result != Entry.Climb) return false;
+            using var sample = AttachMarker.Auto();
             climbing = result == Entry.Climb;
             side = entrySide;
             landing = entryPoint;
@@ -264,6 +278,7 @@ namespace Legacy.Vehicles
 
         bool SelectExit()
         {
+            using var sample = SelectExitMarker.Auto();
             float preferred = !HasStep(side) && HasStep(-side) ? -side : side;
             // A crater or another person can block the usual footprint.
             for (int i = 0; i < 8; i++)
@@ -283,6 +298,7 @@ namespace Legacy.Vehicles
         void LateUpdate()
         {
             if (ReferenceEquals(Occupant, null)) return;
+            using var sample = LateUpdateMarker.Auto();
             if (!Occupant || !Occupant.isActiveAndEnabled || !animator || !Intact ||
                 Occupant.IsAnig || Occupant.IsStun)
             {
@@ -310,6 +326,7 @@ namespace Legacy.Vehicles
 
         void Pose()
         {
+            using var sample = PoseMarker.Auto();
             var root = Occupant.transform;
             var inward = Quaternion.Euler(0, -90 * side, 0);
             var direction = Vector3.ProjectOnPlane(landing - approach, Vector3.up);
@@ -328,6 +345,7 @@ namespace Legacy.Vehicles
             root.position += hip - hips.position;
             if (spine)
             {
+                using var torso = TorsoMarker.Auto();
                 // Both idle clips keep one shoulder forward. Straighten the torso
                 // before solving the limbs so the two controls are within reach.
                 var across = Vector3.ProjectOnPlane(rightArm.Start - leftArm.Start, root.up);
@@ -344,20 +362,24 @@ namespace Legacy.Vehicles
         void PlaceLimbs(float sign, Limb leg, Limb arm)
         {
             bool leading = sign == side;
-            Vector3 step = transform.TransformPoint(side * .94f, .49f, SeatZ + (leading ? .17f : -.17f));
-            if (!leading)
+            using (LegIKMarker.Auto())
             {
-                float lift = Ease(.24f, .60f);
-                var start = transform.TransformPoint(landing + new Vector3(0, .13f, -.17f));
-                step = Vector3.Lerp(start, step, lift) + transform.up * (.21f * Mathf.Sin(lift * Mathf.PI));
+                Vector3 step = transform.TransformPoint(side * .94f, .49f, SeatZ + (leading ? .17f : -.17f));
+                if (!leading)
+                {
+                    float lift = Ease(.24f, .60f);
+                    var start = transform.TransformPoint(landing + new Vector3(0, .13f, -.17f));
+                    step = Vector3.Lerp(start, step, lift) + transform.up * (.21f * Mathf.Sin(lift * Mathf.PI));
+                }
+                Vector3 pedal = transform.TransformPoint(sign * .24f, .62f, SeatZ + .49f);
+                float transfer = leading ? Ease(.55f, .95f) : Ease(.64f, 1);
+                var ankle = Vector3.Lerp(step, pedal, transfer) + transform.up * (.18f * Mathf.Sin(transfer * Mathf.PI));
+                float plant = leading ? Ease(.02f, .36f) : Ease(0, .14f);
+                if (climbing) plant *= Ease(.18f, .53f);
+                if (!HasStep(side)) plant *= Ease(.5f, .84f);
+                leg.Reach(ankle, Occupant.transform.forward + transform.right * (sign * .15f), plant);
             }
-            Vector3 pedal = transform.TransformPoint(sign * .24f, .62f, SeatZ + .49f);
-            float transfer = leading ? Ease(.55f, .95f) : Ease(.64f, 1);
-            var ankle = Vector3.Lerp(step, pedal, transfer) + transform.up * (.18f * Mathf.Sin(transfer * Mathf.PI));
-            float plant = leading ? Ease(.02f, .36f) : Ease(0, .14f);
-            if (climbing) plant *= Ease(.18f, .53f);
-            if (!HasStep(side)) plant *= Ease(.5f, .84f);
-            leg.Reach(ankle, Occupant.transform.forward + transform.right * (sign * .15f), plant);
+            using var armSample = ArmIKMarker.Auto();
             var rail = Rail(side);
             var grip = new Vector3(sign * .3125f, 1.3125f, IsDriver ? 1.5625f : -.1875f);
             if (!body.SolidAt(rail)) rail = new Vector3(side * .32f, 1.27f, rail.z);
@@ -410,6 +432,7 @@ namespace Legacy.Vehicles
             var actor = Occupant;
             Detach();
             if (!actor || actor.IsStun || !actor.isActiveAndEnabled) return;
+            using var sample = EjectMarker.Auto();
             actor.EnableDisableRagdoll(true);
             Vector3 velocity = transform.right * (side * 3) + Vector3.up * 2;
             if (TryGetComponent(out Rigidbody craft)) velocity += craft.GetPointVelocity(actor.transform.position);
@@ -421,6 +444,7 @@ namespace Legacy.Vehicles
         {
             var actor = Occupant;
             if (ReferenceEquals(actor, null)) return;
+            using var sample = DetachMarker.Auto();
             Crew.Remove(actor);
             Occupant = null;
             Exiting = false;

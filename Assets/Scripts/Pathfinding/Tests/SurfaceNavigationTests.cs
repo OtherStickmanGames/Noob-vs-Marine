@@ -431,6 +431,123 @@ public sealed class SurfaceNavigationTests
     }
 
     [Test]
+    public void FragmentContact_LeavesBlockedWalkAndDoesNotBackOverLedge()
+    {
+        using var inputs = new NativeArray<AgentFrame>(1, Allocator.TempJob);
+        using var output = new NativeArray<AgentDecision>(1, Allocator.TempJob);
+        using var moving = new NativeArray<MovingFragment>(0, Allocator.TempJob);
+        var job = new FragmentAvoidanceJob
+        {
+            field = nav.field, inputs = inputs, output = output, moving = moving, count = 1
+        };
+        var frame = new AgentFrame
+        {
+            body = body, feet = new float3(7.3f, 1, 12), length = 1, grounded = true,
+            steer = true, fragmentNormal = new float2(-1, 0)
+        };
+        var walk = new AgentDecision
+        {
+            direction = new float2(1, 0), waypointXZ = new float2(12, 12),
+            arrival = Passage.Walk, supported = true, hop = true
+        };
+        job.inputs[0] = frame;
+        job.output[0] = walk;
+        // A corner of the physical collider can stop the controller even when
+        // the raster still reports clearance. Use the actual contact normal.
+        Assert.IsTrue(nav.field.Clear(frame.feet, body));
+        job.Schedule().Complete();
+        Assert.Greater(output[0].escapeDistance, 0);
+        Assert.Less(output[0].direction.x, 0);
+        Assert.IsFalse(output[0].hop);
+
+        frame.feet.x = 8.1f;
+        job.inputs[0] = frame;
+        for (int z = 9; z <= 15; z++)
+        {
+            nav.field.fragments[z * 64 + 9] = new FragmentColumn { solid = 6 };
+            nav.field.solid[z * 64 + 8] = 0;
+        }
+        job.output[0] = walk;
+        job.Run();
+        Assert.AreEqual(0f, output[0].escapeDistance, "No safe retreat over the cliff.");
+        Assert.IsTrue(output[0].replanFragment);
+        Assert.AreEqual(float2.zero, output[0].direction);
+        for (int z = 9; z <= 15; z++) nav.field.solid[z * 64 + 8] = 7;
+        job.output[0] = walk;
+        job.Run();
+        Assert.AreEqual(0f, output[0].escapeDistance, "No retreat through solid terrain.");
+        Assert.IsTrue(output[0].replanFragment);
+    }
+
+    [Test]
+    public void MovingFragments_OnlySteerGroundedAgentsInThisSlice()
+    {
+        using var inputs = new NativeArray<AgentFrame>(3, Allocator.TempJob);
+        using var output = new NativeArray<AgentDecision>(3, Allocator.TempJob);
+        using var moving = new NativeArray<MovingFragment>(1, Allocator.TempJob);
+        var job = new FragmentAvoidanceJob
+        {
+            field = nav.field, inputs = inputs, output = output, moving = moving, first = 1, count = 2
+        };
+        job.moving[0] = new MovingFragment { min = new float3(7.5f, 1, 11), max = new float3(9, 3, 12) };
+        var normal = new AgentDecision
+        {
+            direction = new float2(1, 0), waypointXZ = query.target.xz, arrival = Passage.Walk, supported = true, hop = true
+        };
+        for (int i = 0; i < inputs.Length; i++)
+        {
+            job.inputs[i] = new AgentFrame { body = body, feet = query.start, steer = i != 2, length = 1 };
+            job.output[i] = normal;
+        }
+        job.Schedule().Complete();
+        Assert.AreEqual(normal, output[0]);
+        Assert.AreEqual(normal, output[2]);
+        Assert.IsTrue(output[1].avoidFragment);
+        Assert.IsFalse(output[1].hop);
+        Assert.AreEqual(new float2(0, 1), output[1].direction);
+
+        job.output[1] = normal;
+        job.moving[0] = new MovingFragment { min = new float3(7.5f, 4, 11), max = new float3(9, 6, 12) };
+        job.Run();
+        Assert.IsFalse(output[1].avoidFragment, "Debris above head height should not block walking.");
+        Assert.IsFalse(output[1].hop, "Do not jump into moving debris.");
+        normal.arrival = Passage.Jump;
+        job.output[1] = normal;
+        job.Run();
+        Assert.IsTrue(output[1].avoidFragment);
+        Assert.AreEqual(float2.zero, output[1].direction);
+    }
+
+    [Test]
+    public void MovingFragments_AvoidAnotherFragmentAndWaitAtLedge()
+    {
+        using var inputs = new NativeArray<AgentFrame>(1, Allocator.TempJob);
+        using var output = new NativeArray<AgentDecision>(1, Allocator.TempJob);
+        using var moving = new NativeArray<MovingFragment>(2, Allocator.TempJob);
+        var job = new FragmentAvoidanceJob
+        {
+            field = nav.field, inputs = inputs, output = output, moving = moving, count = 1
+        };
+        job.moving[0] = new MovingFragment { min = new float3(7.5f, 1, 11), max = new float3(9, 3, 12) };
+        job.moving[1] = new MovingFragment { min = new float3(5, 1, 13), max = new float3(7, 3, 14) };
+        job.inputs[0] = new AgentFrame { body = body, feet = query.start, steer = true, length = 1 };
+        var normal = new AgentDecision
+        {
+            direction = new float2(1, 0), waypointXZ = query.target.xz, arrival = Passage.Walk, supported = true, hop = true
+        };
+        job.output[0] = normal;
+        job.Run();
+        Assert.AreEqual(new float2(0, -1), output[0].direction);
+        nav.field.solid[11 * 64 + 7] = 0;
+        job.output[0] = normal;
+        job.Run();
+        Assert.IsTrue(output[0].avoidFragment);
+        Assert.AreEqual(float2.zero, output[0].direction);
+        Assert.IsFalse(output[0].hop);
+        Assert.That(() => job.Run(), Alloc.Not.AllocatingGCMemory());
+    }
+
+    [Test]
     public void NativeRouteRejectsRemovedEndpointAndPreservesUnchangedPath()
     {
         Sample();

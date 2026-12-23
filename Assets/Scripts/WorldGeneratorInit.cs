@@ -33,6 +33,7 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
     public Dictionary<Vector3, Chunck> chuncks = new Dictionary<Vector3, Chunck>();
 
     public static WorldGeneratorInit Inst;
+    internal GrenadeDebrisPool GrenadeDebris { get; private set; }
 
     public Action worldCreated;
     public event Action<int, int, int> BlockRemoved;
@@ -40,6 +41,7 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
     public int MapDepth => worldRule.mapHeight;
     public VoxelFoliageLayer FoliageLayer => foliageLayer;
     public VoxelStructuralIntegritySystem StructuralIntegrity => structuralIntegrity;
+    public ChunkDrawDistanceController DrawDistanceController => chunkDrawDistance;
 
     int VoxelStructuralIntegritySystem.IWorldHost.ChunkSize => size;
     int VoxelStructuralIntegritySystem.IWorldHost.MapWidth => worldRule.mapWidth;
@@ -77,6 +79,8 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
 
     ChunkMeshQueue meshQueue;
     VoxelStructuralIntegritySystem structuralIntegrity;
+    ChunkDrawDistanceController chunkDrawDistance;
+    Camera cachedFallbackCamera;
 
     readonly List<Vector3Int> chunkBuildQueue = new List<Vector3Int>();
     readonly HashSet<Vector3Int> chunkBuildQueuedKeys = new HashSet<Vector3Int>();
@@ -105,10 +109,12 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
     {
         FrameBudget.RunPriorityWorks();
         structuralIntegrity?.Tick();
+        chunkDrawDistance?.TickAdaptation(Time.unscaledDeltaTime, worldReady, GameManager.Single == null || GameManager.Single.mapGenerated);
     }
 
     private void LateUpdate()
     {
+        chunkDrawDistance?.UpdateVisibility(Time.unscaledDeltaTime, GetActiveCamera());
         // Rebuild broken foliage chunks and advance leaf shreds in the same frame as ShotFeedback.
         foliageLayer?.Tick(Time.deltaTime);
     }
@@ -123,6 +129,12 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
         if (Inst == this) Legacy.Vehicles.SkatFleet.Shutdown();
         CompletePendingStartupBake();
         FrameBudget.Uninstall();
+        if (chunkDrawDistance != null)
+        {
+            chunkDrawDistance.Dispose();
+            chunkDrawDistance = null;
+        }
+
         confrontationAtmosphere.Restore();
 
         if (foliageLayer != null)
@@ -151,10 +163,17 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
         chuncks.Clear();
 
         DisposeNativeResources();
-        DropedBlockGenerator.ClearMeshCache();
+        ReleaseDebris();
 
         if (Inst == this)
             Inst = null;
+    }
+
+    void ReleaseDebris()
+    {
+        GrenadeDebris?.Dispose();
+        GrenadeDebris = null;
+        DropedBlockGenerator.ClearMeshCache();
     }
 
     public void Init()
@@ -162,7 +181,7 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
         Legacy.Vehicles.SkatFleet.Shutdown();
         CompletePendingStartupBake();
         DisposeNativeResources();
-        DropedBlockGenerator.ClearMeshCache();
+        ReleaseDebris();
         if (foliageLayer != null)
         {
             foliageLayer.Dispose();
@@ -178,6 +197,11 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
             structuralIntegrity.Dispose();
             structuralIntegrity = null;
         }
+        if (chunkDrawDistance != null)
+        {
+            chunkDrawDistance.Dispose();
+            chunkDrawDistance = null;
+        }
 
         chunkBuildQueue.Clear();
         chunkBuildQueuedKeys.Clear();
@@ -187,15 +211,27 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
         if (!InitMap())
             return;
 
+        if (Application.isPlaying)
+        {
+            PhysicsExplosioner.WarmBuffers();
+            GrenadeDebris = new GrenadeDebrisPool(transform, mat);
+        }
+
         size = Mathf.Max(1, map.width / Mathf.Max(1, chunkCount));
 
         PreparePersistentBuffers();
         PrepareMapColumns();
         EnqueueWorldChunkCoordinates();
 
+        chunkDrawDistance = new ChunkDrawDistanceController(confrontationAtmosphere, Application.isPlaying);
+        chunkDrawDistance.ApplyCurrentProfileImmediate(GetActiveCamera());
+
         meshQueue = new ChunkMeshQueue(this);
         if (enableStructuralIntegrity)
+        {
             structuralIntegrity = new VoxelStructuralIntegritySystem(this, structuralSettings);
+            structuralIntegrity.FragmentEffectRequested += ShotFeedback.OnFragmentEffect;
+        }
 
         var priorityWorks = new[]
         {
@@ -463,7 +499,9 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
 
     bool CreateChunkPack()
     {
-        if (worldReady || chunkBuildIndex >= chunkBuildQueue.Count)
+        if (worldReady) return false;
+        if (GrenadeDebris != null && GrenadeDebris.WarmBatch()) return true;
+        if (chunkBuildIndex >= chunkBuildQueue.Count)
         {
             FinishWorldGeneration();
             return false;
@@ -499,12 +537,16 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
             {
                 Chunck chunck = InstantiateChunkObject(chunkKey, origin, blocks);
                 chuncks.Add(dictKey, chunck);
+                if (chunkDrawDistance != null)
+                {
+                    chunck.inDrawDistance = chunkDrawDistance.IsChunkInRange(chunck.pos, size, GetActiveCamera());
+                    chunkDrawDistance.RegisterChunk(chunck);
+                }
                 structuralIntegrity?.NotifyChunkCreated(new int3(chunkKey.x, chunkKey.y, chunkKey.z));
 
                 if (BuildAndUploadChunkMesh(chunck, out Mesh builtMesh, out bool hasGeometry) && hasGeometry)
                 {
-                    if (chunck.renderer != null)
-                        chunck.renderer.enabled = true;
+                    chunck.SetGeometryState(true);
 
                     if (chunck.meshFilter != null)
                         chunck.meshFilter.sharedMesh = builtMesh;
@@ -533,8 +575,7 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
                 }
                 else
                 {
-                    if (chunck.renderer != null)
-                        chunck.renderer.enabled = false;
+                    chunck.SetGeometryState(false);
                     if (chunck.meshFilter != null)
                         chunck.meshFilter.sharedMesh = null;
                     if (chunck.collider != null)
@@ -599,7 +640,11 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
             foliageLayer = new VoxelFoliageLayer(this, transform, resolvedStyle, size, worldRule.seed);
             // Only queues candidate chunk coordinates (<1 ms); Burst jobs stream smoothly inside FrameBudget.
             foliageLayer.BeginBuildAll(worldRule.mapWidth, worldRule.mapHeight, heightMap);
+            chunkDrawDistance?.AttachFoliageLayer(foliageLayer);
         }
+
+        chunkDrawDistance?.NotifyWorldReady();
+        chunkDrawDistance?.UpdateVisibility(0f, GetActiveCamera());
 
         Legacy.Vehicles.SkatFleet.Install(this, activeMapData, resolvedStyle);
         worldCreated?.Invoke();
@@ -681,7 +726,8 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
         return chunck.mesh;
     }
 
-    public void DestroySphere(Vector3 center, int radius, List<DestructedBlockData> destroyedBlocks = null, bool rebuildImmediate = false)
+    public void DestroySphere(Vector3 center, int radius, List<DestructedBlockData> destroyedBlocks = null,
+        bool rebuildImmediate = false, VoxelProjectileHit shot = default)
     {
         if (!uvLookupNative.IsCreated || size <= 0 || radius < 0)
             return;
@@ -721,7 +767,7 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
         }
         finally
         {
-            structuralIntegrity?.EndEditBatch(center, radius, recordBlast: radius >= 2);
+            structuralIntegrity?.EndEditBatch(center, radius, recordBlast: radius >= 2, shot: shot);
             foliageLayer?.EndBlast();
         }
 
@@ -954,12 +1000,16 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
 
         Chunck created = InstantiateChunkObject(chunkKey, origin, blocks);
         chuncks.Add(dictKey, created);
+        if (chunkDrawDistance != null)
+        {
+            created.inDrawDistance = chunkDrawDistance.IsChunkInRange(created.pos, size, GetActiveCamera());
+            chunkDrawDistance.RegisterChunk(created);
+        }
         structuralIntegrity?.NotifyChunkCreated(new int3(chunkKey.x, chunkKey.y, chunkKey.z));
 
         if (BuildAndUploadChunkMesh(created, out Mesh builtMesh, out bool hasGeometry) && hasGeometry)
         {
-            if (created.renderer != null)
-                created.renderer.enabled = true;
+            created.SetGeometryState(true);
             if (created.meshFilter != null)
                 created.meshFilter.sharedMesh = builtMesh;
             if (created.collider != null && builtMesh != null)
@@ -974,12 +1024,28 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
                 created.collider.sharedMesh = builtMesh;
             }
         }
-        else if (created.renderer != null)
+        else
         {
-            created.renderer.enabled = false;
+            created.SetGeometryState(false);
         }
 
         return created;
+    }
+
+    public void RefreshDrawDistance()
+    {
+        chunkDrawDistance?.ReloadFromSettings(GetActiveCamera());
+    }
+
+    Camera GetActiveCamera()
+    {
+        if (GameManager.Single != null && GameManager.Single.MainCamera != null)
+            return GameManager.Single.MainCamera;
+
+        if (cachedFallbackCamera == null || !cachedFallbackCamera.isActiveAndEnabled)
+            cachedFallbackCamera = Camera.main;
+
+        return cachedFallbackCamera;
     }
 
     void DisposeNativeResources()

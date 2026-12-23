@@ -1,9 +1,12 @@
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Legacy.Vehicles
 {
     public sealed partial class SkatVoxels
     {
+        static readonly ProfilerMarker BuildMarker = new("Skat.Model.Build");
+
         enum Paint : byte { Iron, Slate, Steel, Ivory, Team, Accent, Cushion, Lamp, Glow, Amber, Tread, Vent, Cut }
         readonly Color32[] palette =
         {
@@ -43,6 +46,7 @@ namespace Legacy.Vehicles
 
         void BuildModel(Character.Team team)
         {
+            using var sample = BuildMarker.Auto();
             bool blue = team == Character.Team.One;
             palette[(int)Paint.Team] = blue ? new Color32(3, 65, 255, 255) : new Color32(255, 32, 3, 255);
             palette[(int)Paint.Accent] = blue ? new Color32(6, 162, 255, 255) : new Color32(255, 100, 3, 255);

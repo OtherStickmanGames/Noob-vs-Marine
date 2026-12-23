@@ -1,7 +1,5 @@
-using System;
-using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Pool;
 using Random = UnityEngine.Random;
 
 public class Grenka : MonoBehaviour
@@ -21,24 +19,15 @@ public class Grenka : MonoBehaviour
     bool wasContact;
     float lifeTime;
 
-    const int DebrisLimit = 80;
-    static readonly List<(GameObject block, byte id)> debris = new List<(GameObject, byte)>(DebrisLimit + 1);
+    const int PiecesPerExplosion = 11;
 
     public static bool TryRemoveDebris(GameObject block, out byte id)
     {
-        for (int i = 0; i < debris.Count; i++)
-        {
-            if (debris[i].block != block) continue;
-            id = debris[i].id;
-            debris.RemoveAt(i);
-            return true;
-        }
-
         id = 0;
-        return false;
+        var world = WorldGeneratorInit.Inst;
+        return world && world.GrenadeDebris != null && world.GrenadeDebris.TryReturn(block, out id);
     }
 
-   
     public void Init(Character character)
     {
         owner = character;
@@ -54,97 +43,54 @@ public class Grenka : MonoBehaviour
 
     private void OnCollisionEnter(Collision collision)
     {
-        if (lifeTime < 0.03f)
-            return;
+        if (lifeTime < .03f || wasContact) return;
+        wasContact = true;
+        Pool.GetGrenkaLandedSound(transform.position).Play();
+        Invoke(nameof(Detonate), explosionDelay);
+    }
 
-        if (!wasContact)
-        {
-            //print(collision.gameObject + "   " + lifeTime);
-            wasContact = true;
-
-            var landedSound = Pool.GetGrenkaLandedSound(transform.position);
-            landedSound.Play();
-
-            StartCoroutine(Delay());
-            
-            IEnumerator Delay()
-            {
-                yield return new WaitForSeconds(explosionDelay);
-
-                Explosion();
-
-                Destroy(gameObject);
-            }
-        }
+    void Detonate()
+    {
+        Explosion();
+        Destroy(gameObject);
     }
 
     private void Explosion()
     {
-        //print("Áäûù!");
-        
+        var center = transform.position;
         var clip = booms[Random.Range(0, booms.Length)];
-        var boom = Pool.GetBoomSound(transform.position);
+        var boom = Pool.GetBoomSound(center);
         boom.clip = clip;
         boom.Play();
-        //AudioSource.PlayClipAtPoint(booms[Random.Range(0, booms.Length)], transform.position);
+        Pool.GetExplossion(center).Play();
 
-        var explossion = Pool.GetExplossion(transform.position);
-        explossion.Play();
-        //Instantiate(explossionEffectPrefab, transform.position, Quaternion.identity);
-        List<DestructedBlockData> destroyedBlocks = new List<DestructedBlockData>();
-        WorldEditor.Explosion(transform.position, radius, destroyedBlocks);
-        ShotFeedback.Instance.Explosion(transform.position, destroyedBlocks, owner);
+        // Hold both leases through damage callbacks, which may cause another blast.
+        using var blockLease = ListPool<DestructedBlockData>.Get(out var destroyedBlocks);
+        WorldEditor.Explosion(center, radius, destroyedBlocks);
+        ShotFeedback.Instance.Explosion(center, destroyedBlocks, owner);
         const float explosionRadius = 5f;
         const float explosionForce = 5000f;
-        var chars = PhysicsExplosioner.Boom(transform.position, explosionRadius, explosionForce);
-        DroppedWeapon.ApplyExplosionImpulse(transform.position, explosionRadius, explosionForce);
+        using var targetLease = ListPool<Character>.Get(out var chars);
+        PhysicsExplosioner.Boom(center, explosionRadius, explosionForce, chars);
+        DroppedWeapon.ApplyExplosionImpulse(center, explosionRadius, explosionForce);
 
         foreach (var character in chars)
         {
-            if (!character || !character.healthComponent)
-                continue;
-
+            if (!character || !character.healthComponent) continue;
             character.healthComponent.LastDamager = owner;
             character.healthComponent.LastDamageInfo = CharacterDeathInfo.FromExplosion(
-                transform.position, explosionRadius, explosionForce);
+                center, explosionRadius, explosionForce);
             character.healthComponent.Value -= damage;
         }
 
-        if (destroyedBlocks.Count < 11)
-            return;
-
-        DropedBlockGenerator blockGenerator = new DropedBlockGenerator();
-        for (int i = 0; i < 11; i++)
+        var world = WorldGeneratorInit.Inst;
+        if (destroyedBlocks.Count < PiecesPerExplosion || !world || world.GrenadeDebris == null) return;
+        for (int i = 0; i < PiecesPerExplosion; i++)
         {
-            var blockID = destroyedBlocks[Random.Range(0, destroyedBlocks.Count)].ID;
-            var dropedBlock = new GameObject($"Droped Block - {blockID}");
-            dropedBlock.AddComponent<MeshRenderer>().sharedMaterial = WorldGeneratorInit.Inst.mat;
-            dropedBlock.AddComponent<MeshFilter>().sharedMesh = blockGenerator.GetSharedCenteredMesh(blockID);
-            dropedBlock.layer = 10;
-            dropedBlock.transform.SetParent(WorldGeneratorInit.Inst.transform);
-
-            var xOffset = Random.Range(-3f, 3f);
-            var yOffset = Random.Range(0.1f, 3f);
-            var zOffset = Random.Range(-3f, 3f);
-            var randomDirection = new Vector3(xOffset, yOffset, zOffset);
-
-            var dir = randomDirection.normalized;
-            dropedBlock.transform.position = transform.position + dir;
-            dropedBlock.transform.forward = dir;
-
-            var body = dropedBlock.AddComponent<Rigidbody>();
-            body.AddForce(dir * forceDebris, ForceMode.Impulse);
-            dropedBlock.AddComponent<BoxCollider>();
-
-
-            debris.Add((dropedBlock, blockID));
-
-            if (debris.Count > DebrisLimit)
-            {
-                var d = debris[0].block;
-                debris.RemoveAt(0);
-                Destroy(d);
-            }
-        }   
+            byte blockId = destroyedBlocks[Random.Range(0, destroyedBlocks.Count)].ID;
+            var direction = new Vector3(Random.Range(-3f, 3f), Random.Range(.1f, 3f),
+                Random.Range(-3f, 3f)).normalized;
+            world.GrenadeDebris.Spawn(blockId, center, direction, forceDebris);
+        }
     }
 }

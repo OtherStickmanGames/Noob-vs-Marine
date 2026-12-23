@@ -1,10 +1,15 @@
 using System.Collections.Generic;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Legacy.Vehicles
 {
     public sealed partial class SkatDriver
     {
+        static readonly ProfilerMarker ScanOncomingMarker = new("Skat.Driver.ScanOncoming");
+        static readonly ProfilerMarker PassingMarker = new("Skat.Driver.Passing");
+        static readonly ProfilerMarker FindBayMarker = new("Skat.Driver.FindBay");
+
         Meeting meeting;
         SkatDriver lastPartner;
         int slot;
@@ -20,6 +25,7 @@ namespace Legacy.Vehicles
         bool TryMeet(Vector3 pos, Vector3 forward, float speed)
         {
             if (!LookingAhead) return false;
+            using var sample = ScanOncomingMarker.Auto();
             for (int i = 0; i < SkatFleet.Count; i++)
             {
                 var vehicle = SkatFleet.At(i);
@@ -55,9 +61,11 @@ namespace Legacy.Vehicles
             List<SkatDriver> through, yielding;
             Vector3 axis;
             readonly float deadline;
+            float lastMotion;
 
             public Meeting(SkatDriver a, SkatDriver b)
             {
+                lastMotion = Time.time;
                 through = Column(a.slot < b.slot ? a : b);
                 yielding = Column(a.slot < b.slot ? b : a);
                 deadline = Time.time + 16 + 4 * (through.Count + yielding.Count - 2);
@@ -72,6 +80,8 @@ namespace Legacy.Vehicles
                 {
                     line.Add(tail);
                     tail.meeting = this;
+                    tail.meetingPoint = tail.transform.position;
+                    tail.meetingHeading = tail.transform.forward;
                     tail.Stop();
                     var rear = tail.transform.position;
                     tail = null;
@@ -157,12 +167,23 @@ namespace Legacy.Vehicles
 
             public bool Tick(SkatDriver pilot, SurfaceNavigator nav)
             {
-                if (Time.time >= deadline || !Active(through) || !Active(yielding) ||
+                using var sample = PassingMarker.Auto();
+                // A driver can arrive at a shared destination before clearing
+                // the bay. The yielding column must not wait for a parked leader.
+                if (Time.time >= deadline || Time.time - lastMotion > 3.25f ||
+                    !Active(through) || !Active(yielding) || through[0].arrivedAt > 0 ||
                     !through[0].route.Valid(nav, through[0].next))
                 {
                     End();
                     pilot.Stop();
                     return true;
+                }
+                if (Distance(pilot.transform.position, pilot.meetingPoint) > .6f ||
+                    Vector3.Dot(pilot.transform.forward, pilot.meetingHeading) < .94f)
+                {
+                    pilot.meetingPoint = pilot.transform.position;
+                    pilot.meetingHeading = pilot.transform.forward;
+                    lastMotion = Time.time;
                 }
                 pilot.progressAt = Time.time;
                 pilot.progressPoint = pilot.transform.position;
@@ -255,12 +276,13 @@ namespace Legacy.Vehicles
 
         enum Move { WaitForRear, BackUp, PullOver, Wait, Merge, Align, Ready }
         Move manoeuvre;
-        Vector3 turnPoint, bay, resume;
+        Vector3 turnPoint, bay, resume, meetingPoint, meetingHeading;
 
         // Search the live floor back to the nearest widening. Use the same support
         // and overhead clearance as A*, independently of any earlier avoidance point.
         bool FindBay(SurfaceField field, SkatDriver other, out Vector3 turn, out Vector3 bay)
         {
+            using var sample = FindBayMarker.Auto();
             var pos = transform.position - Vector3.up * SkatMotor.Clearance;
             var forward = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
             var side = Vector3.Cross(Vector3.up, forward);

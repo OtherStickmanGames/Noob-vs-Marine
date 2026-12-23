@@ -1,4 +1,5 @@
 using System;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Legacy.Vehicles
@@ -7,6 +8,13 @@ namespace Legacy.Vehicles
     [RequireComponent(typeof(SkatCraft)), DisallowMultipleComponent]
     public sealed class SkatAudio : MonoBehaviour
     {
+        static readonly ProfilerMarker InitializeMarker = new("Skat.Audio.Initialize");
+        static readonly ProfilerMarker UpdateMarker = new("Skat.Audio.Update");
+        static readonly ProfilerMarker SynthesizeCoreMarker = new("Skat.Audio.SynthesizeCore");
+        static readonly ProfilerMarker SynthesizeTurbineMarker = new("Skat.Audio.SynthesizeTurbine");
+        static readonly ProfilerMarker SynthesizeFaultMarker = new("Skat.Audio.SynthesizeFault");
+        static readonly ProfilerMarker UploadLoopMarker = new("Skat.Audio.UploadLoop");
+
         const int SampleRate = 44100;
         const int LoopSeconds = 3;
         const int LoopSamples = SampleRate * LoopSeconds;
@@ -73,6 +81,7 @@ namespace Legacy.Vehicles
 
         void OnEnable()
         {
+            using var sample = InitializeMarker.Auto();
             craft = GetComponent<SkatCraft>();
             if (++users == 1)
             {
@@ -142,6 +151,7 @@ namespace Legacy.Vehicles
                 Silence();
                 return;
             }
+            using var sample = UpdateMarker.Auto();
             // The physical lift stops when the craft settles on the ground, even
             // if the auxiliary station still has power. Let the rotors coast down.
             var body = craft.Body;
@@ -259,6 +269,8 @@ namespace Legacy.Vehicles
 
         static AudioClip MakeLoop(float[] samples, float[] noise, LoopKind kind)
         {
+            using var sample = (kind == LoopKind.Core ? SynthesizeCoreMarker :
+                kind == LoopKind.Turbine ? SynthesizeTurbineMarker : SynthesizeFaultMarker).Auto();
             // Integer cycle counts over 3 s keep every partial perfectly seamless.
             // Static random phases prevent all harmonics from spiking at sample 0.
             int seed = kind == LoopKind.Core ? 1571 : kind == LoopKind.Turbine ? 4099 : 8191;
@@ -381,6 +393,7 @@ namespace Legacy.Vehicles
             }
 
             string clipName = kind == LoopKind.Core ? "Skat hover" : kind == LoopKind.Turbine ? "Skat turbine" : "Skat flutter";
+            using var upload = UploadLoopMarker.Auto();
             var clip = AudioClip.Create(clipName, LoopSamples, 1, SampleRate, false);
             if (clip && clip.SetData(samples, 0)) return clip;
             if (clip) Destroy(clip);

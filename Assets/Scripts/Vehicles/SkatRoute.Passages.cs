@@ -1,185 +1,142 @@
-using System.Collections.Generic;
+using Unity.Burst;
+using Unity.Collections;
+using Unity.Jobs;
+using Unity.Mathematics;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Legacy.Vehicles
 {
     internal sealed partial class SkatRoute
     {
-        // The marker belongs to the incoming edge. +/-1 shifts its centre to
-        // the middle of an odd-width strip, 2 uses the unshifted grid line.
-        readonly List<sbyte> lanes = new List<sbyte>(96);
-        public bool IsPassage(int end) => end > 0 && end < Count && lanes[end] != 0;
+        static readonly ProfilerMarker ShoulderMarker = new("Skat.Route.ShoulderProbe");
+        static readonly ProfilerMarker PassageMarker = new("Skat.Route.PassageClear");
+        static readonly ProfilerMarker EscapeMarker = new("Skat.Route.EscapeStrip");
 
-        static Vector3 Shift(int dx, int dz, int lane)
-        {
-            if (lane == 2) return Vector3.zero;
-            return new Vector3(-dz, 0, dx) * (lane * .5f / (dx*dx + dz*dz));
-        }
+        public bool IsPassage(int end) => end > 0 && end < Count && At(end).heading != Wide;
+        public bool IsPivot(int i) => i > 0 && i < Count && At(i).pivot;
 
         public void Passage(int end, out Vector3 entry, out Vector3 exit)
         {
-            Vector3 delta = points[end] - points[end-1];
-            Vector3 shift = Shift(System.Math.Sign(delta.x), System.Math.Sign(delta.z), lanes[end]);
-            entry = points[end-1] + shift;
-            exit = points[end] + shift;
+            entry = At(end).entry;
+            exit = At(end).exit;
         }
 
-        // Cache the grid columns intersecting the oriented 3 x 6 hull. For
-        // diagonals test both local axes and both world axes. Mere edge contact
-        // has zero area and does not require a fourth column under a 3-wide hull.
-        static readonly Vector2Int[][] footprints = Footprints();
-        static int Key(int dx, int dz, int lane) => ((dz+1)*3 + dx+1)*3 + (lane == 2 ? 0 : lane > 0 ? 1 : 2);
+        static int2 Half(float3 p) => (int2)math.round(p.xz * 2);
 
-        static Vector2Int[][] Footprints()
+        // A three-block hull exactly on a column boundary can graze an
+        // upright edge with only a centimetre of tracking error. Compare
+        // both adjacent half-block sweeps against the planned centreline.
+        [BurstCompile]
+        struct ShoulderProbe : IJob
         {
-            var result = new Vector2Int[27][];
-            var cells = new List<Vector2Int>(36);
-            for (int dx = -1; dx <= 1; dx++)
-            for (int dz = -1; dz <= 1; dz++)
+            [ReadOnly] public Road road;
+            public NativeReference<int> result;
+            public int2 start;
+            public int heading, height, steps;
+
+            public void Execute()
             {
-                if (dx == 0 && dz == 0) continue;
-                var f = new Vector3(dx, 0, dz).normalized;
-                float half = (Mathf.Abs(f.x) + Mathf.Abs(f.z)) * .5f;
-                foreach (int lane in new[] { 2, 1, -1 })
+                result.Value = 0;
+                int2 dir = Dir(heading);
+                int2 side = new int2(-dir.y, dir.x);
+                bool left = true, right = true;
+                int level = height;
+                for (int i = 0; i < steps; i++)
                 {
-                    cells.Clear();
-                    Vector3 shift = Shift(dx, dz, lane);
-                    for (int x = -4; x < 4; x++)
-                    for (int z = -4; z < 4; z++)
-                    {
-                        float a = x + .5f - shift.x, b = z + .5f - shift.z;
-                        if (Mathf.Abs(a) >= 3*Mathf.Abs(f.x) + 1.5f*Mathf.Abs(f.z) + .5f ||
-                            Mathf.Abs(b) >= 3*Mathf.Abs(f.z) + 1.5f*Mathf.Abs(f.x) + .5f ||
-                            Mathf.Abs(a*f.x + b*f.z) >= 3 + half ||
-                            Mathf.Abs(a*f.z - b*f.x) >= 1.5f + half) continue;
-                        cells.Add(new Vector2Int(x, z));
-                    }
-                    result[Key(dx, dz, lane)] = cells.ToArray();
+                    int2 p = start + dir * i;
+                    int a = level, b = level;
+                    if (!road.StepMask(p, heading, ref level)) return;
+                    left = left && road.StepMask(p + side, heading, ref a) && a == level;
+                    right = right && road.StepMask(p - side, heading, ref b) && b == level;
+                    if (!left && !right) return;
                 }
-            }
-            return result;
-        }
-
-        static bool Fits(SurfaceField field, int x, int z, Vector2Int[] cells, ref int y)
-        {
-            if (x < 4 || z < 4 || x + 4 >= field.width || z + 4 > field.depth) return false;
-            ulong levels = SurfaceField.Range(y - 1, y + 2), occupied = 0;
-            foreach (var cell in cells)
-            {
-                ulong b = field.Blocks(x + cell.x, z + cell.y);
-                occupied |= b;
-                levels &= (b << 1) | (b << 2);
-                if (levels == 0) return false;
-            }
-            return Floor(levels, occupied, ref y);
-        }
-
-        // Only wide nodes enter the A* queue. A narrow strip forms a single
-        // straight edge, so neither a turn nor a tactical stop can land inside.
-        void TryPassage(SurfaceField field, int index, int dx, int dz)
-        {
-            var node = visits[index];
-            var p = node.cell;
-            int level = p.y;
-            if (!Profile(field, p.x, p.z, ref level)) return;
-            for (int variant = 0; variant < 3; variant++)
-            {
-                sbyte lane = (sbyte)(variant == 0 ? 2 : variant == 1 ? 1 : -1);
-                var cells = footprints[Key(dx, dz, lane)];
-                var q = p;
-                for (int step = 1; step <= 64; step++)
-                {
-                    q.x += dx;
-                    q.z += dz;
-                    int y = q.y;
-                    if (!Fits(field, q.x, q.z, cells, ref y)) break;
-                    q.y = y;
-                    if (!Profile(field, q.x, q.z, ref y)) continue;
-                    if (step == 1) return;
-                    q.y = y;
-                    var shift = Shift(dx, dz, lane);
-                    if (!AwayFromTraffic((Vector3)p + shift, (Vector3)q + shift, false)) break;
-                    // Prefer a wide, equally short route where the pilot can turn.
-                    // A half-cell line may fit exactly. Prefer a line with
-                    // spare room on both sides when a wider one is nearby.
-                    float cost = node.cost + Vector3.Distance(p, q) + (lane == 2 ? 7 : 13);
-                    if (!best.TryGetValue(q, out float old) || cost < old) Push(q, index, cost, lane);
-                    return;
-                }
+                if (left != right) result.Value = left ? 1 : -1;
             }
         }
 
-        // A blast can remove the shoulders of the road the driver is already
-        // on. In that case the hull must be aligned already. Find the aprons
-        // on that same line without inventing a place to pivot.
-        public bool EscapeStrip(SurfaceField field, Vector3 ground, Vector3 forward, out bool reverse)
+        public Vector3 ShoulderOffset(SurfaceField field, int end, int step, float height)
         {
-            reverse = false;
-            var centre = Vector3Int.RoundToInt(ground);
-            int y = centre.y;
-            if (Profile(field, centre.x, centre.z, ref y)) return false;
-            int dx = Mathf.RoundToInt(forward.x), dz = Mathf.RoundToInt(forward.z);
-            var axis = new Vector3(dx, 0, dz).normalized;
-            if (Vector3.Dot(axis, forward) < .999f) return false;
-            for (int variant = 0; variant < 3; variant++)
+            var link = At(end);
+            if ((link.heading & 1) != 0) return Vector3.zero;
+            int2 start = Half(link.entry), dir = Dir(link.heading);
+            int steps = math.cmax(math.abs(Half(link.exit) - start)) - step;
+            if (steps <= 0) return Vector3.zero;
+            using var sample = ShoulderMarker.Auto();
+            var batch = SkatFleet.Routes;
+            var result = batch.Scratch;
+            new ShoulderProbe
             {
-                sbyte lane = (sbyte)(variant == 0 ? 2 : variant == 1 ? 1 : -1);
-                var shift = Shift(dx, dz, lane);
-                if (Mathf.Abs(Vector3.Cross(axis, ground - (Vector3)centre - shift).y) > .12f) continue;
-                var cells = footprints[Key(dx, dz, lane)];
-                if (!Fits(field, centre.x, centre.z, cells, ref y)) continue;
-                centre.y = y;
-                var start = Apron(-1);
-                var end = Apron(1);
-                if (start == end) continue;
-                reverse = end == centre;
-                Reset();
-                points.Add(start);
-                points.Add(end);
-                lanes.Add(0);
-                lanes.Add(lane);
-                return true;
-
-                Vector3Int Apron(int direction)
-                {
-                    var q = centre;
-                    for (int i = 0; i < 64; i++)
-                    {
-                        q.x += direction * dx;
-                        q.z += direction * dz;
-                        int h = q.y;
-                        if (!Fits(field, q.x, q.z, cells, ref h)) break;
-                        q.y = h;
-                        if (!Profile(field, q.x, q.z, ref h)) continue;
-                        q.y = h;
-                        return q;
-                    }
-                    return centre;
-                }
-            }
-            return false;
+                road = new Road(field, ClearSmall, batch.Shapes),
+                start = start + step * dir, heading = link.heading, height = (int)math.round(height),
+                steps = math.min(steps, 8), result = result
+            }.Run();
+            return new Vector3(-dir.y, 0, dir.x) * (.18f * result.Value);
         }
 
         public bool PassageClear(SurfaceField field, int end, Vector3? ground = null, bool reverse = false)
         {
-            Vector3Int a = Vector3Int.RoundToInt(points[end-1]), b = Vector3Int.RoundToInt(points[end]);
-            if (reverse) (a,b) = (b,a);
-            int dx = System.Math.Sign(b.x-a.x), dz = System.Math.Sign(b.z-a.z);
-            int lane = lanes[end];
-            var cells = footprints[Key(dx, dz, reverse && lane != 2 ? -lane : lane)];
-            int n = Mathf.Max(Mathf.Abs(b.x-a.x), Mathf.Abs(b.z-a.z));
-            int y = a.y, first = 0;
+            using var sample = PassageMarker.Auto();
+            var road = new Road(field, ClearSmall, SkatFleet.Routes.Shapes);
+            var link = At(end);
+            float3 a = reverse ? link.exit : link.entry;
+            float3 b = reverse ? link.entry : link.exit;
+            int heading = (link.heading + (reverse ? 4 : 0)) & 7;
+            int2 dir = Dir(heading), start = Half(a), finish = Half(b);
+            int n = math.cmax(math.abs(finish - start)), first = 0;
+            int y = (int)a.y;
             if (ground.HasValue)
             {
-                var offset = ground.Value - (Vector3)a;
-                first = Mathf.Clamp(Mathf.RoundToInt((offset.x*dx + offset.z*dz) / (dx*dx + dz*dz)), 0, n);
-                y = Mathf.RoundToInt(ground.Value.y);
+                first = math.clamp((int)math.round(math.dot((float2)(Half(ground.Value) - start), dir) /
+                    math.lengthsq((float2)dir)), 0, n);
+                y = (int)math.round(ground.Value.y);
             }
-            for (int i = first; i <= n; i++)
+            for (int i = first; i < n; i++)
+                if (!road.StepMask(start + i * dir, heading, ref y)) return false;
+            if (math.abs(y - b.y) > 1) return false;
+            int adjacent = reverse ? end - 1 : end + 1;
+            if (IsPivot(reverse ? end - 1 : end)) return road.Pivot(finish, y, link.heading, At(adjacent).heading);
+            Vector3 apron = this[reverse ? end - 1 : end];
+            return road.Profile((int)math.round(apron.x), (int)math.round(apron.z), ref y) && math.abs(y - apron.y) <= 1;
+        }
+
+        // The shoulders may have disappeared under a moving vehicle. Only
+        // return a straight escape that is aligned with its actual heading.
+        public bool EscapeStrip(SurfaceField field, Vector3 ground, Vector3 forward, out bool reverse)
+        {
+            using var sample = EscapeMarker.Auto();
+            reverse = false;
+            var road = new Road(field, ClearSmall, SkatFleet.Routes.Shapes);
+            int2 p = Half(ground);
+            int y = (int)math.round(ground.y);
+            if (road.Profile(Mathf.RoundToInt(ground.x), Mathf.RoundToInt(ground.z), ref y)) return false;
+            int h = Mathf.RoundToInt(Mathf.Atan2(forward.z, forward.x) * 4 / Mathf.PI) & 7;
+            var axis = math.normalize((float2)Dir(h));
+            if (math.dot(axis, new float2(forward.x, forward.z)) < .999f ||
+                math.abs(math.dot(new float2(-axis.y, axis.x), new float2(ground.x, ground.z) - .5f * (float2)p)) > .12f) return false;
+            float3 centre = new float3(.5f * p.x, y, .5f * p.y);
+            float3 a = Apron((h + 4)&7), b = Apron(h);
+            if (math.all(a == b)) return false;
+            reverse = math.all(b == centre);
+            Reset();
+            Allocate();
+            search.path.Add(new Link { point = b, entry = a, exit = b, heading = h });
+            search.path.Add(new Link { point = a, heading = Wide });
+            return true;
+
+            float3 Apron(int heading)
             {
-                if (!Fits(field, a.x + i*dx, a.z + i*dz, cells, ref y)) return false;
+                int2 q = p;
+                int level = y;
+                for (int i = 0; i < 128; i++)
+                {
+                    if (!road.StepMask(q, heading, ref level)) break;
+                    q += Dir(heading);
+                    int2 r = (int2)math.round((float2)q * .5f);
+                    if (road.Profile(r.x, r.y, ref level)) return new float3(.5f * q.x, level, .5f * q.y);
+                }
+                return centre;
             }
-            return Profile(field, b.x, b.z, ref y) && Mathf.Abs(y - b.y) <= 1;
         }
     }
 }

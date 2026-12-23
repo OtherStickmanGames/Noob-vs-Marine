@@ -107,7 +107,8 @@ public class VoxelStructuralIntegrityTests
             BlockRemovedEvents.Add(new int3(bx, by, bz));
         }
 
-        public bool IsChunkMeshPending(int3 key) => false;
+        public bool MeshPending { get; set; }
+        public bool IsChunkMeshPending(int3 key) => MeshPending;
 
         public void Dispose()
         {
@@ -381,6 +382,406 @@ public class VoxelStructuralIntegrityTests
 
             // Verify BlockRemoved event drained for every detached voxel (foliage cleanup).
             Assert.AreEqual(30, host.BlockRemovedEvents.Count);
+        }
+        finally
+        {
+            system.Dispose();
+            host.Dispose();
+        }
+    }
+
+    [Test]
+    public void FragmentNavigation_FullPoolBatchesSettleAndClearWithoutLosingColumns()
+    {
+        const int count = 32, side = 16;
+        var host = new TestWorldHost(16, 160, 96);
+        var settings = VoxelStructuralSettings.Default;
+        settings.maxActiveFragments = count;
+        settings.fragmentLifetime = 0;
+        var system = new VoxelStructuralIntegritySystem(host, settings, useAsyncJobsOverride: false);
+        using var nav = new SurfaceNavigator(160, 96, 3, true);
+        using var fragments = new FragmentNavigation(nav, count);
+        using var agents = new NativeArray<AgentFrame>(24, Allocator.TempJob);
+        using var decisions = new NativeArray<AgentDecision>(24, Allocator.TempJob);
+        int X(int i) => 2 + (i % 8) * 19;
+        int Z(int i) => 2 + (i / 8) * 19;
+        try
+        {
+            for (int i = 0; i < count; i++)
+            {
+                host.SetWorldBlock(X(i), 5, Z(i), (byte)BlockID.STONE);
+                for (int x = 0; x < side; x++)
+                    for (int z = 0; z < side; z++)
+                        host.SetWorldBlock(X(i) + x, 6, Z(i) + z, (byte)BlockID.STONE);
+            }
+            host.RegisterAllChunks(system);
+            system.BeginEditBatch();
+            for (int i = 0; i < count; i++)
+            {
+                host.SetWorldBlock(X(i), 5, Z(i), 0);
+                system.NotifyBlockDestroyed(X(i), 5, Z(i));
+            }
+            system.EndEditBatch(Vector3.zero, 0, false);
+            PumpUntilIdle(system);
+            Assert.AreEqual(count, system.ActiveFragmentCount);
+            for (int i = 0; i < nav.field.solid.Length; i++) nav.field.solid[i] = 1UL << 4;
+            var input = agents;
+            var output = decisions;
+            for (int i = 0; i < agents.Length; i++)
+                input[i] = new AgentFrame
+                {
+                    body = new NavBody { height = 2, radius = .58f, speed = 10 },
+                    feet = new float3(X(i) + 4, 5, Z(i) - .35f), grounded = true, steer = true, length = 1
+                };
+
+            int frame = 0;
+            var samples = new double[160];
+            for (int pass = 0; pass < 10; pass++)
+            {
+                bool resting = (pass & 1) == 0;
+                foreach (var f in system.ActiveFragments)
+                {
+                    if (resting) f.body.Sleep();
+                    else { f.body.WakeUp(); f.body.linearVelocity = Vector3.right * 2; }
+                }
+                for (int j = 0; j < 20; j++)
+                {
+                    for (int i = 0; i < agents.Length; i++)
+                        output[i] = new AgentDecision
+                        {
+                            supported = true, direction = new float2(0, 1), arrival = Passage.Walk,
+                            waypointXZ = input[i].feet.xz + new float2(0, 3)
+                        };
+                    fragments.Tick(++frame, system, input, output);
+                    if (pass >= 2) samples[frame - 41] = fragments.LastMilliseconds;
+                }
+                Assert.IsFalse(fragments.RefreshPending);
+                for (int i = 0; i < count; i++)
+                    Assert.AreEqual(resting, nav.field.Supported(new float3(X(i) + 14, 7, Z(i) + 15)));
+            }
+            System.Array.Sort(samples);
+            Debug.Log($"Fragment navigation (32 bodies, 24 agents, 160 warmed ticks): median {samples[80]:F3}, p95 {samples[151]:F3}, max {samples[159]:F3} ms.");
+        }
+        finally
+        {
+            system.Dispose();
+            host.Dispose();
+        }
+    }
+
+    [TestCase("Player Noob Variant")]
+    [TestCase("Space Marine Base Variant")]
+    public void PlayerLanding_FragmentSupportsRejumpButNotWallJump(string prefabName)
+    {
+        var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>($"Assets/Prefabs/{prefabName}.prefab");
+        var actor = new GameObject("LandingTest") { layer = LayerMask.NameToLayer("Character") };
+        var piece = new GameObject("FragmentBoxCollider") { layer = VoxelFragment.FragmentLayer };
+        try
+        {
+            // Use the playable prefab's ground probe and capsule away from the open scene.
+            Vector3 top = new Vector3(3000, 100, 3000);
+            piece.transform.position = top - Vector3.up * .5f;
+            piece.AddComponent<BoxCollider>().size = new Vector3(6, 1, 6);
+            actor.transform.position = top + Vector3.up;
+            var capsule = actor.AddComponent<CharacterController>();
+            UnityEditor.EditorUtility.CopySerialized(prefab.GetComponent<CharacterController>(), capsule);
+            var player = actor.AddComponent<StarterAssets.ThirdPersonController>();
+            UnityEditor.EditorUtility.CopySerialized(prefab.GetComponent<StarterAssets.ThirdPersonController>(), player);
+            player.CinemachineCameraTarget = actor;
+            player.JumpTimeout = 0;
+            var input = actor.AddComponent<StarterAssets.StarterAssetsInputs>();
+            var animator = actor.AddComponent<Animator>();
+            animator.runtimeAnimatorController = UnityEditor.AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(
+                "Assets/Character/Animations/StarterAssetsThirdPerson.controller");
+            animator.Rebind();
+            const System.Reflection.BindingFlags instance = System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Instance;
+            void Invoke(string method) => player.GetType().GetMethod(method, instance).Invoke(player, null);
+            Invoke("Start");
+            // Keep the test independent of any input singleton in the open scene.
+            player.GetType().GetField("_input", instance).SetValue(player, input);
+            Physics.SyncTransforms();
+            animator.SetBool("FreeFall", true);
+            capsule.Move(Vector3.down * 2);
+            Assert.IsTrue(capsule.isGrounded);
+            Invoke("GroundedCheck");
+            Assert.IsTrue(player.Grounded, "Player ground probe missed the fragment below the capsule.");
+            Invoke("JumpAndGravity");
+            Assert.IsTrue(animator.GetBool("Grounded"));
+            Assert.IsFalse(animator.GetBool("FreeFall"));
+            input.JumpInput(true);
+            Invoke("JumpAndGravity");
+            Assert.IsTrue(animator.GetBool("Jump"));
+
+            // The sphere overlaps a fragment at the side, but the capsule is airborne.
+            piece.transform.position = actor.transform.position + new Vector3(3.25f, -.7f, 0);
+            Physics.SyncTransforms();
+            capsule.Move(Vector3.up * .1f);
+            Assert.IsFalse(capsule.isGrounded);
+            Assert.IsTrue(Physics.CheckSphere(actor.transform.position - Vector3.up * player.GroundedOffset,
+                player.GroundedRadius, 1 << VoxelFragment.FragmentLayer));
+            Invoke("GroundedCheck");
+            Assert.IsFalse(player.Grounded);
+            Assert.IsFalse(animator.GetBool("Grounded"));
+        }
+        finally
+        {
+            Object.DestroyImmediate(actor);
+            Object.DestroyImmediate(piece);
+        }
+    }
+
+    [Test]
+    public void FragmentNavigation_ControllerWalksOnFallenPillar()
+    {
+        var host = new TestWorldHost(16, 64, 64);
+        var settings = VoxelStructuralSettings.Default;
+        var system = new VoxelStructuralIntegritySystem(host, settings, useAsyncJobsOverride: false);
+        using var nav = new SurfaceNavigator(64, 64, 3, true);
+        using var fragments = new FragmentNavigation(nav, settings.maxActiveFragments);
+        try
+        {
+            for (int y = 2; y <= 13; y++)
+                for (int z = 20; z <= 23; z++)
+                    host.SetWorldBlock(20, y, z, (byte)BlockID.STONE);
+            host.SetWorldBlock(20, 1, 20, (byte)BlockID.STONE);
+            host.RegisterAllChunks(system);
+            system.BeginEditBatch();
+            host.SetWorldBlock(20, 1, 20, 0);
+            system.NotifyBlockDestroyed(20, 1, 20);
+            system.EndEditBatch(Vector3.zero, 0, false);
+            PumpUntilIdle(system);
+            var pillar = system.ActiveFragments[0];
+            pillar.ApplyPose(new Vector3(24, 29.5f, 24), Quaternion.Euler(0, 0, 90));
+            pillar.body.Sleep();
+            for (int i = 0; i < 10; i++) fragments.Tick(i, system);
+
+            var actor = new GameObject("FragmentWalker") { layer = LayerMask.NameToLayer("Character") };
+            host.ObjectsToDestroy.Add(actor);
+            actor.transform.position = new Vector3(21, 30.1f, 24);
+            var controller = actor.AddComponent<CharacterController>();
+            controller.height = 2.1f;
+            controller.center = Vector3.up * 1.1f;
+            controller.radius = .5f;
+            controller.stepOffset = .3f;
+            Physics.SyncTransforms();
+            var body = new NavBody { radius = .5f, height = 2.1f, step = .3f };
+            Assert.IsTrue(nav.field.Walk(new float3(21, 30, 24), new float3(27, 30, 24), body));
+            controller.Move(Vector3.down * .3f);
+            for (int i = 0; i < 30; i++)
+            {
+                controller.Move(new Vector3(.2f, -.05f, 0));
+                Assert.IsTrue(controller.isGrounded);
+            }
+            Assert.AreEqual(27f, actor.transform.position.x, .1f);
+        }
+        finally
+        {
+            system.Dispose();
+            host.Dispose();
+        }
+    }
+
+    [Test]
+    public void FragmentNavigation_ControllerAtWallGetsOutAndWalksAroundIt()
+    {
+        var host = new TestWorldHost(16, 64, 64);
+        var settings = VoxelStructuralSettings.Default;
+        var system = new VoxelStructuralIntegritySystem(host, settings, useAsyncJobsOverride: false);
+        using var nav = new SurfaceNavigator(64, 64, 3, true);
+        using var fragments = new FragmentNavigation(nav, settings.maxActiveFragments);
+        using var inputs = new NativeArray<AgentFrame>(1, Allocator.TempJob);
+        using var decisions = new NativeArray<AgentDecision>(1, Allocator.TempJob);
+        try
+        {
+            for (int x = 20; x < 26; x++)
+                for (int y = 2; y < 8; y++)
+                    host.SetWorldBlock(x, y, 20, (byte)BlockID.STONE);
+            host.SetWorldBlock(20, 1, 20, (byte)BlockID.STONE);
+            host.RegisterAllChunks(system);
+            system.BeginEditBatch();
+            host.SetWorldBlock(20, 1, 20, 0);
+            system.NotifyBlockDestroyed(20, 1, 20);
+            system.EndEditBatch(Vector3.zero, 0, false);
+            PumpUntilIdle(system);
+            var wall = system.ActiveFragments[0];
+            wall.ApplyPose(new Vector3(24.1f, 33, 24), Quaternion.Euler(0, 90, 0));
+            wall.body.Sleep();
+
+            var floor = new GameObject("Floor") { layer = LayerMask.NameToLayer("Ground") };
+            host.ObjectsToDestroy.Add(floor);
+            floor.transform.position = new Vector3(32, 29.5f, 32);
+            floor.AddComponent<BoxCollider>().size = new Vector3(64, 1, 64);
+            for (int i = 0; i < nav.field.solid.Length; i++) nav.field.solid[i] = 1UL << 29;
+            nav.Sample(0, nav.field.floors.Length);
+            var actor = new GameObject("CornerWalker") { layer = LayerMask.NameToLayer("Character") };
+            host.ObjectsToDestroy.Add(actor);
+            actor.transform.position = new Vector3(22, 30.1f, 24);
+            var controller = actor.AddComponent<CharacterController>();
+            controller.height = 2.1f;
+            controller.center = Vector3.up * 1.1f;
+            controller.radius = .5f;
+            Physics.SyncTransforms();
+            var body = new NavBody { radius = .5f, height = 2.1f, step = .3f, speed = 10, gravity = 15 };
+            float3 Feet() => new float3(actor.transform.position.x, 30, actor.transform.position.z);
+            int frame = 0;
+            for (int i = 0; i < 12; i++)
+            {
+                controller.Move(new Vector3(.2f, -.05f, 0));
+                fragments.Tick(++frame, system);
+            }
+            Assert.IsTrue(controller.isGrounded);
+            Assert.IsFalse(nav.field.Clear(Feet(), body), "The controller touches the real face inside a rounded grid cell.");
+            var input = inputs;
+            var output = decisions;
+            for (int i = 0; i < 30 && !nav.field.Clear(Feet(), body); i++)
+            {
+                input[0] = new AgentFrame { body = body, grounded = true, steer = true, feet = Feet() };
+                output[0] = new AgentDecision { supported = true, waypoint = -1 };
+                fragments.Tick(++frame, system, inputs, decisions);
+                var d = output[0].direction;
+                controller.Move(new Vector3(d.x * .12f, -.05f, d.y * .12f));
+            }
+            Assert.IsTrue(nav.field.Clear(Feet(), body), "A bot with no route must be able to step away from the fragment.");
+            float3 goal = new float3(33, 30, 24);
+            nav.Begin(new RouteQuery { start = Feet(), target = goal, range = .1f, body = body }, 0);
+            for (int i = 0; i < 100 && nav.Advance(16) == RouteState.Running; i++) { }
+            Assert.AreEqual(RouteState.Found, nav.State);
+            for (int i = nav.job.result.Length - 1; i >= 0; i--)
+            {
+                float2 aim = nav.job.result[i].position.xz;
+                for (int j = 0; j < 100 && math.distance(Feet().xz, aim) > .1f; j++)
+                {
+                    float2 d = math.normalizesafe(aim - Feet().xz);
+                    controller.Move(new Vector3(d.x * .12f, -.05f, d.y * .12f));
+                }
+                Assert.Less(math.distance(Feet().xz, aim), .11f);
+            }
+            Assert.Less(math.distance(Feet(), goal), .11f);
+        }
+        finally
+        {
+            system.Dispose();
+            host.Dispose();
+        }
+    }
+
+    [Test]
+    public void FragmentNavigation_TracksSleepingMovingSplitAndRecycledBodies()
+    {
+        var host = new TestWorldHost(8, 32, 32);
+        var settings = VoxelStructuralSettings.Default;
+        settings.maxActiveFragments = 2;
+        var system = new VoxelStructuralIntegritySystem(host, settings, useAsyncJobsOverride: false);
+        using var nav = new SurfaceNavigator(32, 32, 3, true);
+        using var fragments = new FragmentNavigation(nav, settings.maxActiveFragments);
+        int frame = 0;
+        void UpdateMap()
+        {
+            for (int i = 0; i < 12; i++) fragments.Tick(++frame, system);
+            Assert.IsFalse(fragments.RefreshPending);
+        }
+        void DropBeam(int z)
+        {
+            for (int x = 5; x <= 11; x++) host.SetWorldBlock(x, 6, z, (byte)BlockID.STONE);
+            host.SetWorldBlock(5, 5, z, (byte)BlockID.STONE);
+            host.RegisterAllChunks(system);
+            system.BeginEditBatch();
+            host.SetWorldBlock(5, 5, z, 0);
+            system.NotifyBlockDestroyed(5, 5, z);
+            system.EndEditBatch(Vector3.zero, 0, false);
+            PumpUntilIdle(system);
+        }
+        bool Floor(int x, int z) => nav.field.Supported(new float3(x + .5f, 7, z + .5f));
+        try
+        {
+            DropBeam(10);
+            var beam = system.ActiveFragments[0];
+            beam.body.Sleep();
+            UpdateMap();
+            Assert.IsTrue(Floor(7, 10));
+            int revision = nav.Revision;
+            beam.body.WakeUp();
+            beam.body.linearVelocity = Vector3.forward * 3;
+            fragments.Tick(frame, system);
+            Assert.AreEqual(revision, nav.Revision, "A second call in the same frame must not start another slice.");
+            UpdateMap();
+            Assert.IsFalse(Floor(7, 10));
+
+            beam.ApplyPose(beam.body.position + Vector3.forward * 3, Quaternion.identity);
+            beam.body.Sleep();
+            UpdateMap();
+            Assert.IsFalse(Floor(7, 10));
+            Assert.IsTrue(Floor(7, 13));
+            Assert.AreEqual(1, beam.DestroySphereWorld(new Vector3(4.5f, 6.5f, 13.5f), 0));
+            PumpUntilIdle(system);
+            Assert.AreEqual(1, system.ActiveFragmentCount);
+            beam.body.Sleep();
+            UpdateMap();
+            Assert.IsFalse(Floor(4, 13));
+            Assert.IsTrue(Floor(7, 13), "A chipped beam must remain in the map after its colliders have been rebuilt.");
+            Assert.AreEqual(1, beam.DestroySphereWorld(new Vector3(7.5f, 6.5f, 13.5f), 0));
+            PumpUntilIdle(system);
+            Assert.AreEqual(2, system.ActiveFragmentCount);
+            foreach (var part in system.ActiveFragments) part.body.Sleep();
+            UpdateMap();
+            Assert.IsFalse(Floor(7, 13));
+            Assert.IsTrue(Floor(5, 13) && Floor(9, 13));
+            while (system.ActiveFragmentCount > 0) system.ReleaseFragment(system.ActiveFragments[0]);
+            DropBeam(20);
+            system.ActiveFragments[0].body.Sleep();
+            UpdateMap();
+            Assert.IsFalse(Floor(5, 13) || Floor(9, 13));
+            Assert.IsTrue(Floor(7, 20));
+            system.ReleaseFragment(system.ActiveFragments[0]);
+            UpdateMap();
+            Assert.IsFalse(Floor(7, 20));
+        }
+        finally
+        {
+            system.Dispose();
+            host.Dispose();
+        }
+    }
+
+    [Test]
+    public void FragmentEffects_FollowTheCutOnceAndIgnoreChipsAndRecycling()
+    {
+        var host = new TestWorldHost(16, 32, 32);
+        var system = new VoxelStructuralIntegritySystem(host, VoxelStructuralSettings.Default, useAsyncJobsOverride: false);
+        var events = new List<FragmentEffect>();
+        system.FragmentEffectRequested += events.Add;
+        try
+        {
+            for (int x = 5; x <= 11; x++) host.SetWorldBlock(x, 6, 10, BLOCKS.WOOD);
+            host.SetWorldBlock(5, 5, 10, (byte)BlockID.STONE);
+            host.RegisterAllChunks(system);
+            system.BeginEditBatch();
+            host.SetWorldBlock(5, 5, 10, 0);
+            system.NotifyBlockDestroyed(5, 5, 10);
+            system.EndEditBatch(new Vector3(4.5f, 5.5f, 10.5f), 0);
+            PumpUntilIdle(system);
+            Assert.AreEqual(1, events.Count);
+            Assert.AreEqual(BLOCKS.WOOD, events[0].block);
+            Assert.AreEqual(7, events[0].blocks);
+            Assert.AreEqual(Vector3.down, events[0].normal);
+            Assert.AreEqual(new Vector3(4.5f, 6, 10.5f), events[0].point);
+
+            var beam = system.ActiveFragments[0];
+            beam.DestroySphereWorld(beam.LocalVoxelCenterToWorld(0, 0, 0), 0);
+            PumpUntilIdle(system);
+            Assert.AreEqual(1, events.Count, "A chip without a split already has bullet impact FX.");
+            beam.ApplyPose(new Vector3(8, 12, 9), Quaternion.Euler(0, 43, 0));
+            Vector3 cut = beam.LocalVoxelCenterToWorld(2, 0, 0);
+            beam.DestroySphereWorld(cut, 0);
+            PumpUntilIdle(system);
+            Assert.AreEqual(2, system.ActiveFragmentCount);
+            Assert.AreEqual(2, events.Count);
+            Assert.AreEqual(2, events[1].blocks);
+            Assert.Less(Vector3.Distance(cut, events[1].point), .001f);
+            Assert.AreEqual(BLOCKS.WOOD, events[1].block);
+            while (system.ActiveFragmentCount > 0) system.ReleaseFragment(system.ActiveFragments[0]);
+            Assert.AreEqual(2, events.Count);
         }
         finally
         {
@@ -931,6 +1332,107 @@ public class VoxelStructuralIntegrityTests
                 Assert.IsFalse(system.ActiveFragments[i].body.isKinematic);
                 Assert.Greater(system.ActiveFragments[i].ActiveColliderCount, 0);
             }
+        }
+        finally
+        {
+            system.Dispose();
+            host.Dispose();
+        }
+    }
+
+    [Test]
+    public void DetachImpulse_QueuedShotsKeepTheirDirectionMassScalingAndHitPoint()
+    {
+        var host = new TestWorldHost(16, 64, 32);
+        var settings = VoxelStructuralSettings.Default;
+        settings.shotImpulse = 2f;
+        var system = new VoxelStructuralIntegritySystem(host, settings, useAsyncJobsOverride: false);
+        try
+        {
+            // Two beams of different mass and a third detached without a shot.
+            for (int x = 8; x <= 24; x += 8)
+            {
+                int halfWidth = x == 16 ? 3 : 1;
+                for (int dx = -halfWidth; dx <= halfWidth; dx++)
+                    host.SetWorldBlock(x + dx, 6, 8, (byte)BlockID.STONE);
+                host.SetWorldBlock(x, 5, 8, (byte)BlockID.STONE);
+            }
+            host.RegisterAllChunks(system);
+
+            void Cut(int x, VoxelProjectileHit shot)
+            {
+                system.BeginEditBatch();
+                host.SetWorldBlock(x, 5, 8, 0);
+                system.NotifyBlockDestroyed(x, 5, 8);
+                system.EndEditBatch(new Vector3(x - .5f, 5.5f, 8.5f), 0, shot: shot);
+            }
+
+            Cut(8, new VoxelProjectileHit(new Vector3(7.8f, 5.5f, 8f), Vector3.forward, 100f, 10, false));
+            Cut(16, new VoxelProjectileHit(new Vector3(15.5f, 5.5f, 9f), Vector3.back, 100f, 10, false));
+            Cut(24, default);
+            PumpUntilIdle(system);
+
+            Assert.AreEqual(3, system.ActiveFragmentCount);
+            foreach (var fragment in system.ActiveFragments)
+            {
+                var body = fragment.body;
+                Vector3 momentum = body.mass * body.linearVelocity;
+                if (body.position.x < 10f)
+                {
+                    Assert.Less((momentum - Vector3.forward * settings.shotImpulse).magnitude, 1e-4f);
+                    Assert.Less(body.angularVelocity.y, -1e-3f, "Hit right of center must produce yaw.");
+                }
+                else if (body.position.x < 20f)
+                {
+                    Assert.Less((momentum - Vector3.back * settings.shotImpulse).magnitude, 1e-4f);
+                    Assert.AreEqual(0f, body.angularVelocity.y, 1e-4f);
+                }
+                else
+                {
+                    Assert.AreEqual(Vector3.zero, momentum);
+                    Assert.AreEqual(Vector3.zero, body.angularVelocity);
+                }
+            }
+        }
+        finally
+        {
+            system.Dispose();
+            host.Dispose();
+        }
+    }
+
+    [Test]
+    public void DetachImpulse_FinalSupportShotSurvivesDelayedActivation()
+    {
+        var host = new TestWorldHost(16, 32, 32) { MeshPending = true };
+        var settings = VoxelStructuralSettings.Default;
+        settings.shotImpulse = 1f;
+        var system = new VoxelStructuralIntegritySystem(host, settings, useAsyncJobsOverride: false);
+        try
+        {
+            for (int x = 7; x <= 9; x++)
+                host.SetWorldBlock(x, 6, 8, (byte)BlockID.STONE);
+            host.RegisterAllChunks(system);
+            // Both edits queue the same surviving voxel. The final shot passes through its center.
+            foreach (int x in new[] { 7, 9 })
+            {
+                system.BeginEditBatch();
+                host.SetWorldBlock(x, 6, 8, 0);
+                system.NotifyBlockDestroyed(x, 6, 8);
+                var point = new Vector3(x, 6.5f, 8.5f);
+                var shot = new VoxelProjectileHit(point, x == 7 ? Vector3.forward : Vector3.left, 100f, 10, false);
+                system.EndEditBatch(point, 0, shot: shot);
+            }
+            for (int i = 0; i < 100 && system.ActiveFragmentCount == 0; i++)
+                system.Tick(5f);
+            Assert.AreEqual(1, system.ActiveFragmentCount);
+            var body = system.ActiveFragments[0].body;
+            Assert.IsTrue(body.isKinematic);
+            host.MeshPending = false;
+            PumpUntilIdle(system);
+            Assert.IsFalse(body.isKinematic);
+            Assert.Less((body.mass * body.linearVelocity - Vector3.left * settings.shotImpulse).magnitude, 1e-4f);
+            Assert.Less(body.angularVelocity.magnitude, 1e-4f);
         }
         finally
         {

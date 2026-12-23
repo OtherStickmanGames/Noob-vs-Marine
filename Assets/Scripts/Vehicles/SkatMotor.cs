@@ -1,9 +1,16 @@
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Legacy.Vehicles
 {
     public sealed class SkatMotor : MonoBehaviour
     {
+        static readonly ProfilerMarker InitializeMarker = new("Skat.Motor.Initialize");
+        static readonly ProfilerMarker ShapeMarker = new("Skat.Motor.RefreshShape");
+        static readonly ProfilerMarker StepMarker = new("Skat.Motor.FixedUpdate");
+        static readonly ProfilerMarker SupportMarker = new("Skat.Motor.GroundSupport");
+        static readonly ProfilerMarker PreviewMarker = new("Skat.Motor.PreviewSupport");
+
         internal const float Clearance = .55f;
         const float PreviewSeconds = .14f;
         internal const float TopSpeed = 20f;
@@ -34,6 +41,7 @@ namespace Legacy.Vehicles
 
         public void Initialize(SkatVoxels body)
         {
+            using var sample = InitializeMarker.Auto();
             voxels = body;
             ground = LayerMask.GetMask("Ground");
             motor = gameObject.AddComponent<Rigidbody>();
@@ -55,6 +63,7 @@ namespace Legacy.Vehicles
 
         public void RefreshShape()
         {
+            using var sample = ShapeMarker.Auto();
             int i = 0;
             for (int z = 1; z < ZCuts.Length; z++)
                 for (int x = 1; x < XCuts.Length; x++, i++)
@@ -90,13 +99,16 @@ namespace Legacy.Vehicles
         void FixedUpdate()
         {
             if (!motor || !voxels || !voxels.CanDrive) return;
+            using var sample = StepMarker.Auto();
             float dt = Time.fixedDeltaTime;
             // Ground probes and thrust remain horizontal while the damaged side drops.
             var rotation = Quaternion.Euler(0, motor.rotation.eulerAngles.y, 0);
             var planar = motor.linearVelocity;
             float vertical = planar.y;
             planar.y = 0f;
-            float floor = Support(motor.position, rotation);
+            float floor;
+            using (SupportMarker.Auto())
+                floor = Support(motor.position, rotation);
             if (float.IsNegativeInfinity(floor))
             {
                 // No surface under the craft. Keep momentum across gaps, without
@@ -130,6 +142,7 @@ namespace Legacy.Vehicles
             // support, and a wall above the probe origins stays a physical obstacle.
             if (planar.sqrMagnitude > .01f || Mathf.Abs(yaw) > .01f)
             {
+                using var preview = PreviewMarker.Auto();
                 var ahead = motor.position + Vector3.ClampMagnitude(planar, TopSpeed) * PreviewSeconds;
                 var facing = Quaternion.AngleAxis(yaw * PreviewSeconds, Vector3.up) * rotation;
                 floor = Mathf.Max(floor, Support(ahead, facing));

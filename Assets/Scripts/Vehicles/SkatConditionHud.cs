@@ -1,3 +1,4 @@
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.UI;
 using Part = Legacy.Vehicles.SkatVoxels.Part;
@@ -9,6 +10,10 @@ namespace Legacy.Vehicles
     [RequireComponent(typeof(CanvasRenderer))]
     internal sealed class SkatConditionHud : MaskableGraphic
     {
+        static readonly ProfilerMarker CreateMarker = new("Skat.Hud.Create");
+        static readonly ProfilerMarker RefreshMarker = new("Skat.Hud.Refresh");
+        static readonly ProfilerMarker PopulateMeshMarker = new("Skat.Hud.PopulateMesh");
+
         const float Width = 314, Height = 214;
         static readonly Color32 White = new Color32(236, 249, 255, 255);
         static readonly Color32 Blue = new Color32(147, 185, 204, 255);
@@ -30,6 +35,7 @@ namespace Legacy.Vehicles
 
         public static SkatConditionHud Create(Transform parent, Font font)
         {
+            using var sample = CreateMarker.Auto();
             var panel = new GameObject("Skat condition", typeof(RectTransform), typeof(SkatConditionHud));
             panel.transform.SetParent(parent, false);
             var hud = panel.GetComponent<SkatConditionHud>();
@@ -77,6 +83,7 @@ namespace Legacy.Vehicles
                 return;
             }
             if (body == current && revision == current.DamageVersion && russian == Language.Rus) return;
+            using var sample = RefreshMarker.Auto();
             body = current;
             revision = body.DamageVersion;
             russian = Language.Rus;
@@ -117,6 +124,7 @@ namespace Legacy.Vehicles
         {
             vh.Clear();
             if (!body) return;
+            using var sample = PopulateMeshMarker.Auto();
             var back = new Color32(8, 22, 36, 226);
             Rect(vh, 0, 0, Width, Height - 9, back);
             Quad(vh, 0, Height-9, Width, Height-9, Width-9, Height, 0, Height, back);

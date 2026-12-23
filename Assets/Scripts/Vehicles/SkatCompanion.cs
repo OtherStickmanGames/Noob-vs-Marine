@@ -1,3 +1,4 @@
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Legacy.Vehicles
@@ -6,6 +7,10 @@ namespace Legacy.Vehicles
     [DefaultExecutionOrder(-5)]
     public sealed class SkatCompanion : MonoBehaviour
     {
+        static readonly ProfilerMarker FindOperatorMarker = new("Skat.Companion.FindOperator");
+        static readonly ProfilerMarker UpdateMarker = new("Skat.Companion.Update");
+        static readonly ProfilerMarker ApproachMarker = new("Skat.Companion.Approach");
+
         const float Range = 35f;
         const float Stopped = .5f;
         SkatCraft craft;
@@ -28,6 +33,7 @@ namespace Legacy.Vehicles
                 !craft.Operator.AvailableToBot || !craft.Body.CanOperate || craft.Motor.Speed > Stopped)
                 return false;
 
+            using var sample = FindOperatorMarker.Auto();
             driver = craft.Driver.Occupant;
             bestDistance = float.PositiveInfinity;
             foreach (var actor in game.allPlayers)
@@ -89,6 +95,7 @@ namespace Legacy.Vehicles
                 return;
             }
             if (Time.deltaTime <= 0 || GameManager.IsGameplayInputBlocked) return;
+            using var sample = UpdateMarker.Auto();
             if (Approaching) Approach();
             else CheckExit();
         }
@@ -100,6 +107,7 @@ namespace Legacy.Vehicles
 
         void Approach()
         {
+            using var sample = ApproachMarker.Auto();
             var actor = recruit.character;
             if (!OnFoot(actor, motor) || Interrupted(actor) || !craft.CanBoard(actor, craft.Operator))
             {

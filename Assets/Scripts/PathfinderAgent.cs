@@ -75,6 +75,8 @@ public sealed partial class PathfinderAgent : MonoBehaviour
         planner = Pathfinder.Single;
         settings = planner.Settings;
         motor = GetComponent<MoveComponent>();
+        // The prefab's terrain probe must also recognize the detached collider under the controller.
+        motor.GroundLayers |= 1 << Legacy.Voxel.VoxelFragment.FragmentLayer;
         character = GetComponent<Character>();
         var controller = GetComponent<CharacterController>();
         var scale = transform.lossyScale;
@@ -194,6 +196,7 @@ public sealed partial class PathfinderAgent : MonoBehaviour
             range = character.distanceToAtttack, separation = settings.separationRadius,
             strength = settings.separationStrength, first = first, length = points.Length - first,
             grounded = grounded, steer = steer, checkJump = elapsed >= settings.evadeAfter && motor.CanJump,
+            fragmentNormal = Time.frameCount - fragmentHitFrame <= 1 ? fragmentNormal : default,
             evadeSign = elapsed < settings.correctAfter ? 0 : elapsed < settings.evadeAfter ? sign : -sign,
             hopRun = hop ? body.speed * (body.FlightTime(0) + motor.JumpTimeout + .15f) : 0
         };
@@ -221,6 +224,13 @@ public sealed partial class PathfinderAgent : MonoBehaviour
                 return;
             }
             Follow();
+            return;
+        }
+        if (perception.escapeDistance > 0 && motor.HasFooting && !inFlight && !motor.Sleep)
+        {
+            if (visible) Engage(visible);
+            else character.IsShot = false;
+            LeaveFragment(perception);
             return;
         }
         if (perception.supported && !inFlight && !motor.Sleep && Time.time >= retryYieldAt &&

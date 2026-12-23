@@ -1,5 +1,6 @@
 using Cinemachine;
 using StarterAssets;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.UI;
 using Entry = Legacy.Vehicles.VehicleSeat.Entry;
@@ -10,6 +11,14 @@ namespace Legacy.Vehicles
     [DefaultExecutionOrder(-40)]
     public sealed class SkatPlayer : MonoBehaviour
     {
+        static readonly ProfilerMarker InitializeMarker = new("Skat.Player.Initialize");
+        static readonly ProfilerMarker UpdateMarker = new("Skat.Player.Update");
+        static readonly ProfilerMarker CrewLabelMarker = new("Skat.Player.CrewLabel");
+        static readonly ProfilerMarker OnFootMarker = new("Skat.Player.OnFoot");
+        static readonly ProfilerMarker OrbitMarker = new("Skat.Player.Orbit");
+        static readonly ProfilerMarker AimMarker = new("Skat.Player.Aim");
+        static readonly ProfilerMarker FocusMarker = new("Skat.Player.Focus");
+
         StarterAssetsInputs inputs;
         CinemachineVirtualCamera follow;
         SkatCraft craft;
@@ -31,6 +40,7 @@ namespace Legacy.Vehicles
 
         void Start()
         {
+            using var sample = InitializeMarker.Auto();
             inputs = FindFirstObjectByType<StarterAssetsInputs>();
             var cameraRoot = new GameObject("Skat chase camera");
             cameraRoot.transform.SetParent(transform, false);
@@ -86,6 +96,7 @@ namespace Legacy.Vehicles
 
         void Update()
         {
+            using var sample = UpdateMarker.Auto();
             var game = GameManager.Single;
             var actor = game && game.player ? game.player.Character : null;
             var actual = VehicleSeat.For(actor);
@@ -163,6 +174,7 @@ namespace Legacy.Vehicles
             }
             Orbit();
             if (Time.time < nextLabel) return;
+            using var labelSample = CrewLabelMarker.Auto();
             nextLabel = Time.time + .1f;
             if (Time.time < noticeUntil) { Show(notice); return; }
             if (!seat.Seated)
@@ -231,6 +243,7 @@ namespace Legacy.Vehicles
             bool driverKey = Input.GetKeyDown(KeyCode.E);
             bool operatorKey = Input.GetKeyDown(KeyCode.F);
             if (!driverKey && !operatorKey && Time.time < nextLabel) return;
+            using var sample = OnFootMarker.Auto();
             Vector3 from = actor.transform.position;
             SkatCraft near = null;
             float best = 20f * 20f;
@@ -375,6 +388,7 @@ namespace Legacy.Vehicles
 
         void Orbit()
         {
+            using var sample = OrbitMarker.Auto();
             var tr = craft.transform;
             float heading = tr.eulerAngles.y;
             // Independent world yaw while operating the turret. Follow steering
@@ -417,12 +431,14 @@ namespace Legacy.Vehicles
             if (!game.player || brain.OutputCamera != game.MainCamera) return;
             var actor = game.player.Character;
             if (!actor || seat.Occupant != actor || craft.TurretController != actor) return;
+            using var sample = AimMarker.Auto();
             lastCameraFrame = Time.frameCount;
             craft.Operate(actor, Focus(game.MainCamera), inputs.shoting);
         }
 
         Vector3 Focus(Camera camera)
         {
+            using var sample = FocusMarker.Auto();
             Ray ray = camera.ScreenPointToRay(new Vector2(Screen.width * .5f, Screen.height / 1.58f));
             float distance = 180f;
             int count = Physics.RaycastNonAlloc(ray, sights, distance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);

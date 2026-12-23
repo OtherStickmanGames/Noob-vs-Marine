@@ -1,4 +1,5 @@
 using System;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Legacy.Vehicles
@@ -7,6 +8,14 @@ namespace Legacy.Vehicles
     // changes, so turning it never resamples voxels or rebuilds the meshes.
     public sealed partial class SkatVoxels : MonoBehaviour
     {
+        static readonly ProfilerMarker InitializeMarker = new("Skat.Model.Initialize");
+        static readonly ProfilerMarker TraceMarker = new("Skat.Damage.Trace");
+        static readonly ProfilerMarker ApplyMarker = new("Skat.Damage.Apply");
+        static readonly ProfilerMarker CutMarker = new("Skat.Damage.Cut");
+        static readonly ProfilerMarker CheckAttachmentsMarker = new("Skat.Damage.CheckAttachments");
+        static readonly ProfilerMarker ConnectivityMarker = new("Skat.Damage.Connectivity");
+        static readonly ProfilerMarker SeparateIslandsMarker = new("Skat.Damage.SeparateIslands");
+
         public const int Width = 24, Height = 16, Length = 48;
         const int Plane = Width * Height, Count = Plane * Length;
         public const float Unit = .125f;
@@ -77,6 +86,7 @@ namespace Legacy.Vehicles
 
         public void Initialize(Character.Team team)
         {
+            using var sample = InitializeMarker.Auto();
             Array.Clear(cells, 0, Count);
             paints = new Paint[Count];
             verified = false;
@@ -139,6 +149,7 @@ namespace Legacy.Vehicles
         {
             point = normal = default;
             if (Remaining == 0 || worldStart == worldEnd) return false;
+            using var sample = TraceMarker.Auto();
             float t = 1;
             bool hit = TraceGrid(transform, false, worldStart, worldEnd, ref t, ref normal);
             if (intact[(int)Part.Station] > 0 &&
@@ -210,6 +221,7 @@ namespace Legacy.Vehicles
         public void Damage(Vector3 worldPoint, float radius)
         {
             if (Remaining == 0 || radius < 0) return;
+            using var sample = ApplyMarker.Auto();
             fragmentsLeft = 8;
             bool wasPowered = Powered;
             cutCount = ChangedSections = 0;
@@ -234,6 +246,7 @@ namespace Legacy.Vehicles
 
         bool Cut(Vector3 center, float radius, bool station)
         {
+            using var sample = CutMarker.Auto();
             Vector3 p = (center - Origin) / Unit - Vector3.one * .5f;
             float r = Mathf.Max(.87f, radius / Unit);
             Vector3Int lo = Vector3Int.Max(Vector3Int.zero, Vector3Int.CeilToInt(p - Vector3.one * r));
@@ -258,6 +271,7 @@ namespace Legacy.Vehicles
         {
             for (int k = 0; k < cutCount; k++)
                 if (originalCells[cuts[k]] == Part.Frame) return false;
+            using var sample = CheckAttachmentsMarker.Auto();
             Array.Clear(island, 0, Count);
             for (int k = 0; k < cutCount; k++)
             {
@@ -295,6 +309,7 @@ namespace Legacy.Vehicles
         // and other attachments cannot serve as a bridge between two severed halves.
         void RemoveDetached()
         {
+            using var sample = ConnectivityMarker.Auto();
             Array.Clear(island, 0, Count);
             bool loose = IsFragment;
             int best = 0, largest = 0, label = 0;
@@ -315,6 +330,7 @@ namespace Legacy.Vehicles
                 if (Flood(n, best, Link.Attachment) == Remaining) return;
             }
 
+            using var separate = SeparateIslandsMarker.Auto();
             // Keep the largest island marked. Collect the rest by face contact, so a
             // separated pod or seat survives even when it contains no frame cells.
             for (int i = 0; i < Count; i++)

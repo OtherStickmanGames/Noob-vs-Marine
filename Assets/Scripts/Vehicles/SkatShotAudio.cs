@@ -1,3 +1,4 @@
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Legacy.Vehicles
@@ -7,6 +8,10 @@ namespace Legacy.Vehicles
     // exported as 44.1 kHz mono WAVs in Assets/Resources/SkatShots (4 close + 4 air-absorbed far).
     internal sealed class SkatShotAudio : System.IDisposable
     {
+        static readonly ProfilerMarker CreateShotPoolMarker = new("Skat.Audio.CreateShotPool");
+        static readonly ProfilerMarker LoadShotsMarker = new("Skat.Audio.LoadShots");
+        static readonly ProfilerMarker PlayShotMarker = new("Skat.Audio.PlayShot");
+
         const int Variants = 4;
         const int Voices = 16;
         const int PlayerReservedVoices = 5;
@@ -27,6 +32,7 @@ namespace Legacy.Vehicles
 
         public SkatShotAudio(Transform parent)
         {
+            using var sample = CreateShotPoolMarker.Auto();
             pool = new GameObject("Skat turret shots").transform;
             pool.SetParent(parent, false);
             for (int i = 0; i < Voices; i++)
@@ -46,6 +52,7 @@ namespace Legacy.Vehicles
                 source.volume = 0f;
                 voices[i] = source;
             }
+            using var load = LoadShotsMarker.Auto();
             for (int i = 0; i < Variants; i++)
             {
                 closeClips[i] = Resources.Load<AudioClip>("SkatShots/skat_laser_" + (i + 1));
@@ -63,6 +70,7 @@ namespace Legacy.Vehicles
             float distance = Vector3.Distance(view.transform.position, origin);
             if (distance >= range) return;
 
+            using var sample = PlayShotMarker.Auto();
             int variant = rng.Next(Variants);
             if (Variants > 1 && variant == lastVariant)
                 variant = (variant + 1 + rng.Next(Variants - 1)) % Variants;

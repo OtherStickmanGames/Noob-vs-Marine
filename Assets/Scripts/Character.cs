@@ -4,6 +4,7 @@ using StarterAssets;
 using UnityEngine;
 using UnityEngine.Animations.Rigging;
 using UnityEngine.Events;
+using UnityEngine.Pool;
 using System;
 using Random = UnityEngine.Random;
 
@@ -422,16 +423,10 @@ public class Character : MonoBehaviour
             Physics.IgnoreCollision(grankaCol, part.GetComponent<Collider>(), true);
         }
 
-        StartCoroutine(Timer());
-
-        IEnumerator Timer()
-        {
-            yield return new WaitForSeconds(1f);
-
-            grenkaThrowing = false;
-        }
+        Invoke(nameof(FinishGrenadeThrow), 1f);
     }
 
+    void FinishGrenadeThrow() => grenkaThrowing = false;
 
     void IntervalingCheckStun()
     {
@@ -602,58 +597,35 @@ public class Character : MonoBehaviour
     int countDestructions = 0;
     private void BodyPart_Collisioned(Collision collision)
     {
-        //if (!GetComponent<Player>())
-        //    return;
+        if (countDestructions >= 5 || collision.contactCount == 0) return;
+        float magnitude = collision.relativeVelocity.magnitude;
+        if (magnitude <= 8 || collision.gameObject.layer != LayerMask.NameToLayer("Ground")) return;
 
-        var magnitude = collision.relativeVelocity.magnitude;
-        if (magnitude > 8 && collision.gameObject.layer == LayerMask.NameToLayer("Ground"))
+        var contact = collision.GetContact(0);
+        int radius = (int)Mathf.Clamp(magnitude / 10, 0, 30);
+        using (ListPool<DestructedBlockData>.Get(out var destroyedBlocks))
         {
-            if (countDestructions < 5)
-            {
-                var radius = (int)Mathf.Clamp(magnitude / 10, 0, 30);
-                List<DestructedBlockData> destroyedBlocks = new List<DestructedBlockData>();
-                WorldEditor.Explosion(collision.contacts[0].point, radius, destroyedBlocks);
-                SpawnCollisionEffect(collision, radius, destroyedBlocks);
-                countDestructions++;
-                onGroundCollision?.Invoke();
-
-                collisionTimer = 0;
-            }
-  
+            WorldEditor.Explosion(contact.point, radius, destroyedBlocks);
+            SpawnCollisionEffect(contact, radius, destroyedBlocks);
         }
+        countDestructions++;
+        onGroundCollision?.Invoke();
+        collisionTimer = 0;
     }
 
-    private void SpawnCollisionEffect(Collision collision, int radius, List<DestructedBlockData> destroyedBlocks)
+    static void SpawnCollisionEffect(ContactPoint contact, int radius, List<DestructedBlockData> destroyedBlocks)
     {
-        StartCoroutine(EBALA());
-
-        IEnumerator EBALA()
+        if (destroyedBlocks.Count == 0) return;
+        var point = contact.point;
+        var cameraPosition = GameManager.Single.MainCamera.transform.position;
+        int limit = (point - cameraPosition).sqrMagnitude > 50f * 50f ? 8 : 30;
+        int length = Mathf.Min(destroyedBlocks.Count, limit);
+        var target = point + contact.normal * radius;
+        for (int i = 0; i < length; i++)
         {
-            var point = collision.contacts[0].point;
-            var distToCamera = Vector3.Distance(point, GameManager.Single.MainCamera.transform.position);
-
-            var length = destroyedBlocks.Count;
-
-
-            if (distToCamera > 50)
-            {
-                length = Mathf.Clamp(length, 0, 8);
-            }
-            else
-            {
-                length = Mathf.Clamp(length, 0, 30);
-            }
-
-            DestructedBlockData data;
-            for (int i = 0; i < length; i++)
-            {
-                data = destroyedBlocks[i];
-                var effect = Pool.GetEffect(data.pos);
-                effect.transform.forward = ((point + (collision.contacts[0].normal * radius)) - data.pos).normalized;//collision.contacts[0].normal;
-                effect.Play();
-            }
-
-            yield return null;
+            var effect = Pool.GetEffect(destroyedBlocks[i].pos);
+            effect.transform.forward = (target - destroyedBlocks[i].pos).normalized;
+            effect.Play();
         }
     }
 

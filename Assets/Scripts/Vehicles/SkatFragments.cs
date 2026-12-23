@@ -1,11 +1,16 @@
 using System;
 using System.Collections.Generic;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Legacy.Vehicles
 {
     public sealed partial class SkatVoxels
     {
+        static readonly ProfilerMarker DetachMarker = new("Skat.Fragments.Detach");
+        static readonly ProfilerMarker RefreshMarker = new("Skat.Fragments.Refresh");
+        static readonly ProfilerMarker UpdateCollidersMarker = new("Skat.Fragments.UpdateColliders");
+
         const int FragmentLimit = 6, MinFragmentCells = 32;
         const float FragmentLifetime = 15f;
         static readonly List<SkatVoxels> looseParts = new List<SkatVoxels>(FragmentLimit);
@@ -35,6 +40,7 @@ namespace Legacy.Vehicles
         bool TryDetach(int count)
         {
             if (count < MinFragmentCells || looseParts.Count >= FragmentLimit) return false;
+            using var sample = DetachMarker.Auto();
             var go = new GameObject("Skat fragment") { layer = gameObject.layer };
             go.transform.SetParent(transform.parent, false);
             go.transform.localPosition = transform.localPosition;
@@ -89,6 +95,7 @@ namespace Legacy.Vehicles
                 return;
             }
 
+            using var sample = RefreshMarker.Auto();
             const int station = 9;
             sections ??= new Bounds[station + 1];
             shapes ??= new BoxCollider[station + 1];
@@ -104,6 +111,7 @@ namespace Legacy.Vehicles
                 if (sections[slot].size.x == 0) sections[slot] = cell;
                 else sections[slot].Encapsulate(cell);
             }
+            using var colliders = UpdateCollidersMarker.Auto();
             for (int slot = 0; slot < shapes.Length; slot++)
             {
                 var box = shapes[slot];

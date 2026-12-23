@@ -1,3 +1,4 @@
+using Legacy.Voxel;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -117,28 +118,27 @@ public sealed class GameSettingsMenu : MonoBehaviour
     }
 
     static readonly string[] Levels = { "Авто", "Низкое", "Среднее", "Высокое" };
-    Toggle shakeRow, qualityRow;
-    TMP_Text qualityValue;
+    Toggle shakeRow, qualityRow, drawDistanceRow;
+    TMP_Text qualityValue, drawDistanceValue;
 
     void BuildEffectRows()
     {
-        if (shakeRow) return;
         ShotFeedback.ReadSettings();
+        ChunkDrawDistanceSettings.ReadSettings();
+
+        if (shakeRow)
+        {
+            ShowQuality();
+            ShowDrawDistance();
+            return;
+        }
 
         shakeRow = Row("Shake", "Тряска камеры");
         shakeRow.SetIsOnWithoutNotify(ShotFeedback.Shake);
         SetShake(ShotFeedback.Shake, false);
         shakeRow.onValueChanged.AddListener(on => SetShake(on, true));
 
-        qualityRow = Row("Effects", "Эффекты");
-        qualityRow.transform.Find("Track").gameObject.SetActive(false);
-        qualityValue = qualityRow.transform.Find("State").GetComponent<TMP_Text>();
-        qualityValue.rectTransform.anchorMin = new Vector2(0.53f, 0f);
-        qualityValue.rectTransform.anchorMax = Vector2.one;
-        qualityValue.rectTransform.offsetMin = new Vector2(0f, 8f);
-        qualityValue.rectTransform.offsetMax = new Vector2(-25f, -8f);
-        qualityValue.color = fpsOnColor;
-        qualityValue.alignment = TextAlignmentOptions.MidlineRight;
+        qualityRow = CreateCycleRow("Effects", "Эффекты", out qualityValue);
         ShowQuality();
         qualityRow.onValueChanged.AddListener(_ =>
         {
@@ -146,13 +146,42 @@ public sealed class GameSettingsMenu : MonoBehaviour
             ShowQuality();
         });
 
+        drawDistanceRow = CreateCycleRow("DrawDistance", "Прорисовка", out drawDistanceValue);
+        ShowDrawDistance();
+        drawDistanceRow.onValueChanged.AddListener(_ =>
+        {
+            int next = (ChunkDrawDistanceSettings.ModeIndex + 1) % ChunkDrawDistanceSettings.LevelLabels.Length;
+            ChunkDrawDistanceSettings.SaveMode(next);
+            if (WorldGeneratorInit.Inst != null)
+                WorldGeneratorInit.Inst.RefreshDrawDistance();
+            ShowDrawDistance();
+        });
+
         Link(fpsToggle, null, shakeRow);
         Link(shakeRow, fpsToggle, qualityRow);
-        Link(qualityRow, shakeRow, closeButton);
-        Link(closeButton, qualityRow, null);
+        Link(qualityRow, shakeRow, drawDistanceRow);
+        Link(drawDistanceRow, qualityRow, closeButton);
+        Link(closeButton, drawDistanceRow, null);
+    }
+
+    Toggle CreateCycleRow(string rowName, string label, out TMP_Text valueText)
+    {
+        Toggle row = Row(rowName, label);
+        row.transform.Find("Track").gameObject.SetActive(false);
+        valueText = row.transform.Find("State").GetComponent<TMP_Text>();
+        valueText.rectTransform.anchorMin = new Vector2(0.53f, 0f);
+        valueText.rectTransform.anchorMax = Vector2.one;
+        valueText.rectTransform.offsetMin = new Vector2(0f, 8f);
+        valueText.rectTransform.offsetMax = new Vector2(-25f, -8f);
+        valueText.color = fpsOnColor;
+        valueText.alignment = TextAlignmentOptions.MidlineRight;
+        return row;
     }
 
     void ShowQuality() => qualityValue.SetText("<  " + Levels[ShotFeedback.Quality] + "  >");
+
+    void ShowDrawDistance() =>
+        drawDistanceValue.SetText("<  " + ChunkDrawDistanceSettings.LevelLabels[ChunkDrawDistanceSettings.ModeIndex] + "  >");
 
     Toggle Row(string rowName, string label)
     {

@@ -1,6 +1,7 @@
 using UnityEngine;
 using System.Collections.Generic;
 using Unity.Mathematics;
+using Unity.Profiling;
 using Legacy.Voxel;
 
 namespace Legacy.Vehicles
@@ -8,6 +9,15 @@ namespace Legacy.Vehicles
     // A pad owns one vehicle for its entire lifetime, even if the opposing team takes it.
     public sealed class SkatFleet : MonoBehaviour
     {
+        static readonly ProfilerMarker InstallMarker = new("Skat.Fleet.Install");
+        static readonly ProfilerMarker UpdateMarker = new("Skat.Fleet.Update");
+        static readonly ProfilerMarker SpawnMarker = new("Skat.Fleet.Spawn");
+        static readonly ProfilerMarker ReturnMarker = new("Skat.Fleet.Return");
+        static readonly ProfilerMarker FindPadMarker = new("Skat.Fleet.FindPad");
+        static readonly ProfilerMarker SpawnCheckMarker = new("Skat.Fleet.CheckDropZone");
+        static readonly ProfilerMarker TraceMarker = new("Skat.Fleet.Trace");
+        static readonly ProfilerMarker DamageMarker = new("Skat.Fleet.AreaDamage");
+
         sealed class Pad
         {
             public SkatArena arena;
@@ -53,6 +63,7 @@ namespace Legacy.Vehicles
         {
             if (!GameManager.Single || !map.spawnTeamOne || !map.spawnTeamTwo) return;
             if (style == MapTerrainStyle.HeightmapDefault) return;
+            using var sample = InstallMarker.Auto();
             Shutdown();
             var root = new GameObject("Skat fleet");
             root.transform.SetParent(world.transform, false);
@@ -84,15 +95,21 @@ namespace Legacy.Vehicles
 
         void OnDestroy()
         {
+            routes.Dispose();
             if (finish) Destroy(finish);
             if (current == this) current = null;
         }
+
+        readonly SkatRoute.Batch routes = new();
+        internal static SkatRoute.Batch Routes => current ? current.routes : null;
+        void LateUpdate() => routes.Flush();
 
         public static SkatCraft At(int index) => (uint)index < (uint)Count ? current.pads[index].craft : null;
 
         void Update()
         {
             if (SkatCraft.InputBlocked) return;
+            using var sample = UpdateMarker.Auto();
             for (int i = wrecks.Count - 1; i >= 0; --i)
                 if (!wrecks[i]) wrecks.RemoveAt(i);
             foreach (var pad in pads)
@@ -103,6 +120,7 @@ namespace Legacy.Vehicles
                 pad.escape.Reset();
                 if (pad.craft)
                 {
+                    using var returning = ReturnMarker.Auto();
                     // Return the same surviving grid without repairing it or creating
                     // another vehicle while this one is still available in the field.
                     var body = pad.body;
@@ -113,6 +131,7 @@ namespace Legacy.Vehicles
                     pad.craft.Pilot.SetHome(pad.arena, pos);
                     continue;
                 }
+                using var spawn = SpawnMarker.Auto();
                 var go = new GameObject($"Skat {pad.team} {pad.arena.Slot + 1}");
                 go.transform.SetParent(transform, false);
                 go.transform.SetPositionAndRotation(pos, rot);
@@ -195,6 +214,7 @@ namespace Legacy.Vehicles
 
         bool TryPad(Pad pad, out Vector3 pos, out Quaternion rotation)
         {
+            using var sample = FindPadMarker.Auto();
             var arena = pad.arena;
             rotation = arena.Facing;
             pos = default;
@@ -274,6 +294,7 @@ namespace Legacy.Vehicles
         public static bool AboveVehicle(Vector3 spawn)
         {
             if (!current) return false;
+            using var sample = SpawnCheckMarker.Auto();
             foreach (var pad in current.pads)
                 if (pad.craft && Overlaps(pad.craft)) return true;
             foreach (var craft in current.wrecks)
@@ -301,6 +322,7 @@ namespace Legacy.Vehicles
             var segment = to - from;
             float lengthSq = segment.sqrMagnitude;
             if (lengthSq < 1e-12f) return null;
+            using var sample = TraceMarker.Auto();
             SkatVoxels nearest = null;
             RaycastHit result = default;
             foreach (var pad in current.pads)
@@ -328,6 +350,7 @@ namespace Legacy.Vehicles
         public static void AreaDamage(Vector3 point, float radius)
         {
             if (!current) return;
+            using var sample = DamageMarker.Auto();
             // Newly detached islands already received this cut in the parent grid.
             var fragments = SkatVoxels.Fragments;
             float range = radius + 4f;

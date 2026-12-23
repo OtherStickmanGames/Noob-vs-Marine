@@ -56,6 +56,7 @@ public sealed class SurfaceNavigator : IDisposable
             columns = cols,
             rows = rows,
             solid = new NativeArray<ulong>(width * depth, a),
+            fragments = new NativeArray<FragmentColumn>(width * depth, a),
             floors = new NativeArray<ulong>(n, a)
         };
         dirty = new NativeArray<byte>(n, a);
@@ -84,6 +85,7 @@ public sealed class SurfaceNavigator : IDisposable
         var sample = new SampleSurfacesJob
         {
             solid = field.solid,
+            fragments = field.fragments,
             output = field.floors.GetSubArray(first, count),
             first = first,
             width = field.width, depth = field.depth, step = field.step,
@@ -104,9 +106,14 @@ public sealed class SurfaceNavigator : IDisposable
         ulong updated = old & ~(1UL << y);
         if (old == updated) return;
         field.solid[index] = updated;
-        Revision++;
+        MarkColumn(field, x, z, ++Revision, editedAt, dirty, pending);
+    }
+
+    internal static void MarkColumn(in SurfaceField field, int x, int z, int revision,
+        NativeArray<int> editedAt, NativeArray<byte> dirty, NativeQueue<int> pending)
+    {
         int2 c = field.NearestCell(new float3(x - .5f, 0, z + .5f));
-        if (field.Inside(c)) editedAt[field.Index(c.x, c.y)] = Revision;
+        if (field.Inside(c)) editedAt[field.Index(c.x, c.y)] = revision;
         // Half-step sampling reads up to one fine step around each column.
         for (int dz = -1; dz <= 1; dz++)
             for (int dx = -1; dx <= 1; dx++)
@@ -118,6 +125,17 @@ public sealed class SurfaceNavigator : IDisposable
                 dirty[col] = 1;
                 pending.Enqueue(col);
             }
+    }
+
+    internal void ApplyFragments(FragmentColumnsJob update)
+    {
+        update.field = field;
+        update.editedAt = editedAt;
+        update.dirty = dirty;
+        update.pending = pending;
+        update.revision = Revision + 1;
+        update.Run();
+        if (update.cursor.Value.changed) Revision++;
     }
 
     public bool Changed(float3 from, float3 to, int since) =>
@@ -208,6 +226,7 @@ public sealed class SurfaceNavigator : IDisposable
     public void Dispose()
     {
         field.solid.Dispose();
+        field.fragments.Dispose();
         field.floors.Dispose();
         pending.Dispose();
         connection.Dispose();

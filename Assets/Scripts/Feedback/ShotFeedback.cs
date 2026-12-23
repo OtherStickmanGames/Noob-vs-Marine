@@ -17,7 +17,7 @@ public sealed class ShotFeedback : MonoBehaviour
         Shake = PlayerPrefs.GetInt(ShakeKey, 1) != 0;
     }
 
-    enum Kind { Flash, Spark, Chip, Tail, EmberTail, Smoke, ShoulderFlash, RubbleDust, StationPulse, HullSmoke, HullSpark }
+    enum Kind { Flash, Spark, Chip, Tail, EmberTail, Smoke, ShoulderFlash, RubbleDust, StationPulse, HullSmoke, HullSpark, FragmentDust }
     const float FireLength = 12f;
     const float SmokeLifetime = .20f;
     struct Particle
@@ -43,6 +43,7 @@ public sealed class ShotFeedback : MonoBehaviour
     ShotImpulse impulse;
     BlockImpactSettings materials;
     BlockImpactAudio impactAudio;
+    FractureFeedback fracture;
     SkatShotAudio skatShotAudio;
     readonly int[] available = new int[256];
     readonly int[] selected = new int[256];
@@ -57,6 +58,7 @@ public sealed class ShotFeedback : MonoBehaviour
         fragments = new BlockFragments();
         materials = Resources.Load<BlockImpactSettings>("BlockImpactSettings");
         impactAudio = new BlockImpactAudio(transform);
+        fracture = new FractureFeedback(transform);
         skatShotAudio = new SkatShotAudio(transform);
     }
 
@@ -325,6 +327,72 @@ public sealed class ShotFeedback : MonoBehaviour
         }
     }
 
+    internal static void OnFragmentEffect(Legacy.Voxel.FragmentEffect effect)
+    {
+        if (Instance && Instance.isActiveAndEnabled && Instance.view && Instance.materials &&
+            Time.timeScale > 0 && !GameManager.IsGameplayInputBlocked)
+            Instance.fracture.Queue(effect, Instance.view.transform.position);
+    }
+
+    internal void FragmentVisuals(Legacy.Voxel.FragmentEffect effect, float scale)
+    {
+        if (!materials || !view || Time.timeScale <= 0) return;
+        Vector3 point = effect.point, outward = effect.normal;
+        byte block = effect.block;
+        bool landing = effect.impactSpeed > 0;
+        float distance = Vector3.Distance(point, view.transform.position);
+        if (distance > 75f || distance < .5f) return;
+        int detail = Detail(point, false);
+        if (detail == 0) return;
+        var surface = materials.ForBlock(block);
+        if (surface == null || surface == materials.indestructible) return;
+        Vector3 normal = outward.sqrMagnitude > .0001f ? outward.normalized : Vector3.up;
+        if (effect.Tiny)
+        {
+            int crumbs = Mathf.Min(effect.blocks, Mathf.Min(detail, FragmentBudget(false)));
+            fragments.EmitRubble(point, normal, block, surface, crumbs, 0, false);
+            return;
+        }
+        scale = Mathf.Clamp01(scale);
+        float amount = (.2f + .9f * scale) * (.25f + .25f * detail);
+        if (distance < 42f)
+        {
+            int chips = Mathf.Min(14, Mathf.CeilToInt(surface.count * amount));
+            fragments.EmitRubble(point, normal, block, surface, Mathf.Min(chips, FragmentBudget(false)), scale, landing);
+        }
+
+        // One billow at the cut and smaller rolls escaping along the contact plane.
+        int puffs = Mathf.Min(8, Mathf.CeilToInt(surface.dustDensity * amount));
+        Color tint = surface.dustColor;
+        tint.a *= Mathf.Lerp(.22f, .92f, Mathf.InverseLerp(1, 5, distance));
+        float size = surface.dustRadius * (.46f + 1.44f * scale);
+        float life = surface.dustLifetime * (1.1f + .7f * scale);
+        Vector3 origin = point + normal * .1f;
+        Quaternion plane = Quaternion.FromToRotation(Vector3.forward, normal);
+        float phase = Range(0, 2 * Mathf.PI);
+        for (int i = 0; i < puffs; i++)
+        {
+            float angle = phase + i * 2.399963f + Range(-.36f, .36f);
+            Vector3 radial = plane * new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0);
+            float travel = i == 0 ? 0 : Range(.56f, 1.15f) * (landing ? 1.25f : .74f);
+            float lift = landing ? Range(.07f, .18f) : Range(.23f, .55f);
+            Vector3 drift = (radial * travel + normal * lift) * size;
+            float radius = size * (i == 0 ? 1f : Range(.5f, .8f));
+            Add(Kind.FragmentDust, origin + drift * .12f, drift, tint, radius,
+                life * Range(.8f, 1.23f), false, Range(0, 1));
+        }
+        if (surface == materials.metal && detail > 1)
+        {
+            int sparks = Mathf.Min(6, Mathf.RoundToInt(surface.sparks * amount * .35f));
+            for (int i = 0; i < sparks; i++)
+            {
+                Vector3 tangent = Vector3.ProjectOnPlane(Scatter(), normal).normalized;
+                Add(Kind.Spark, origin, (tangent + normal * Range(.15f, .5f)) * Range(5, 11),
+                    surface.flashColor, .024f, Range(.08f, .17f), false);
+            }
+        }
+    }
+
     void Dust(Surface surface, Vector3 p, Vector3 normal, Vector3 axis, bool mine, int detail)
     {
         int amount = surface.dustDensity;
@@ -396,6 +464,7 @@ public sealed class ShotFeedback : MonoBehaviour
     {
         Adapt();
         if (!view) return;
+        fracture.Flush(this, materials);
         bool active = count > 0 || flying.Count > 0 || fragments.Count > 0;
         if (!active && !hadEffects) return;
         hadEffects = active;
@@ -450,6 +519,13 @@ public sealed class ShotFeedback : MonoBehaviour
                     c.a = f.color.a * Mathf.Clamp01(t * 9f);
                     // Reuse the volumetric atlas after the impact-flash phase.
                     batch.RubbleDust(p, f.radius * (.32f + .85f * t), f.smokeSeed, .28f + t * .72f, c);
+                    break;
+                case Kind.FragmentDust:
+                    // Skip the hot first frames of the impact atlas. Spread, slow and rise.
+                    float spread = t * (2 - t);
+                    p = f.position + f.velocity * spread + Vector3.up * (f.radius * .46f * t * t);
+                    c.a = f.color.a * Mathf.Clamp01(t * 12);
+                    batch.RubbleDust(p, f.radius * (.28f + .72f * spread), f.smokeSeed, .28f + .72f * t, c);
                     break;
                 case Kind.RubbleDust:
                     float expansion = 1 - fade * fade * fade;

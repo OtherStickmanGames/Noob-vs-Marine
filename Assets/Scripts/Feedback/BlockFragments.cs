@@ -32,6 +32,44 @@ internal sealed class BlockFragments
 
     float Range(float min, float max) => Mathf.Lerp(min, max, (float)random.NextDouble());
 
+    static Vector2 Tile(byte block, Vector3 localNormal)
+    {
+        var uv = BlockUVS.GetBlock(block);
+        return localNormal.y > .5f ? new Vector2(uv.TextureX, uv.TextureY)
+            : localNormal.y < -.5f ? new Vector2(uv.TextureXBottom, uv.TextureYBottom)
+            : new Vector2(uv.TextureXSide, uv.TextureYSide);
+    }
+
+    // Loose splinters tumble out of the cut. At ground contact they skip across the surface.
+    public void EmitRubble(Vector3 point, Vector3 normal, byte block, BlockImpactSettings.Surface surface,
+        int count, float scale, bool landing)
+    {
+        if (count <= 0) return;
+        Vector2 tile = Tile(block, normal);
+        Quaternion plane = Quaternion.FromToRotation(Vector3.forward, normal);
+        float phase = Range(0, 2 * Mathf.PI);
+        float speed = Mathf.Sqrt(surface.speed) * (.95f + .85f * scale);
+        float now = Time.time;
+        for (int i = 0; i < count; i++)
+        {
+            float angle = phase + i * 2.399963f + Range(-.24f, .24f);
+            Vector3 radial = plane * new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0);
+            float size = (i + Range(0, 1)) / count;
+            float radius = surface.radius * Mathf.Lerp(.33f, .93f, size) * (.75f + .5f * scale);
+            float lift = landing ? Range(.24f, .57f) : Range(.35f, 1.2f);
+            active.Add(new Fragment
+            {
+                tile = tile, radius = radius, proportions = surface.proportions,
+                position = point + radial * Range(.06f, .36f) + normal * radius,
+                velocity = (radial + normal * lift).normalized * (speed * Mathf.Lerp(1.25f, .68f, size)),
+                gravity = surface.gravity * .7f, drag = surface.drag,
+                spinAxis = (Vector3.Cross(radial, normal) + normal * Range(-.5f, .5f)).normalized,
+                spinRate = surface.spin * Mathf.Lerp(860, 290, size), angle = Range(0, 360),
+                birth = now, lifetime = surface.lifetime * Range(.8f, 1.35f)
+            });
+        }
+    }
+
     public Vector3 Emit(Vector3 point, Vector3 normal, Vector3 incoming, byte block,
         BlockImpactSettings.Surface surface, int count, Transform looseBlock = null, bool blast = false)
     {
@@ -41,10 +79,7 @@ internal sealed class BlockFragments
         // Loose cubes rotate independently of the voxel grid. Choose the tile in local space.
         Quaternion rotation = looseBlock ? looseBlock.rotation : Quaternion.identity;
         Vector3 localNormal = Quaternion.Inverse(rotation) * normal;
-        var uv = BlockUVS.GetBlock(block);
-        Vector2 tile = localNormal.y > .5f ? new Vector2(uv.TextureX, uv.TextureY)
-            : localNormal.y < -.5f ? new Vector2(uv.TextureXBottom, uv.TextureYBottom)
-            : new Vector2(uv.TextureXSide, uv.TextureYSide);
+        Vector2 tile = Tile(block, localNormal);
 
         Quaternion tilt = Quaternion.FromToRotation(normal, axis);
         // Same U and V directions as GenerateChunkMeshJob, including the underside.

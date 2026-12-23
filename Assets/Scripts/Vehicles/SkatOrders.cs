@@ -1,4 +1,5 @@
 using Legacy.Voxel;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Legacy.Vehicles
@@ -9,6 +10,10 @@ namespace Legacy.Vehicles
     // second, and route repairs are independent of tactical decisions.
     internal sealed class SkatOrders
     {
+        static readonly ProfilerMarker ChooseMarker = new("Skat.Orders.Choose");
+        static readonly ProfilerMarker ObserveMarker = new("Skat.Orders.Observe");
+        static readonly ProfilerMarker SelectZoneMarker = new("Skat.Orders.SelectZone");
+
         readonly SkatArena arena;
         readonly SkatCraft craft;
         readonly int opening;
@@ -64,6 +69,7 @@ namespace Legacy.Vehicles
 
         void Observe()
         {
+            using var sample = ObserveMarker.Auto();
             System.Array.Clear(allies, 0, allies.Length);
             System.Array.Clear(opponents, 0, opponents.Length);
             int intruders = 0;
@@ -118,6 +124,7 @@ namespace Legacy.Vehicles
         {
             float now = Time.time;
             if (now < reviewAt) return false;
+            using var sample = ChooseMarker.Auto();
             reviewAt = now + 1;
             Observe();
             if (stuck && Current != SkatOrder.Regroup && CanReturn())
@@ -136,6 +143,7 @@ namespace Legacy.Vehicles
             bool released = Current == SkatOrder.Defend || Current == SkatOrder.Regroup;
             if (!fresh && !arrived && now < committedUntil) return false;
 
+            using var zoneSample = SelectZoneMarker.Auto();
             int selected = -1;
             float best = float.NegativeInfinity;
             for (int i = 0; i < arena.Zones.Length; i++)
@@ -176,23 +184,8 @@ namespace Legacy.Vehicles
         // Last chance after a long standstill. Rate every reachable cell against
         // all zones together, including cells beside a destroyed drop-off. A
         // temporary tactical rejection must not hide the only surviving road.
-        internal float RecoveryDistance(Vector3 start, Vector3 point, out int zone)
-        {
-            var home = craft.Pilot.Home - Vector3.up * SkatMotor.Clearance;
-            zone = -1;
-            float best = (start - home).sqrMagnitude > 25 * 25
-                ? (point - home).sqrMagnitude : float.PositiveInfinity;
-            for (int i = 0; i < arena.Zones.Length; i++)
-            {
-                var goal = arena.Zones[i];
-                if ((goal - start).sqrMagnitude < 20 * 20) continue;
-                float distance = (point - goal).sqrMagnitude;
-                if (distance >= best) continue;
-                best = distance;
-                zone = i;
-            }
-            return Mathf.Sqrt(best);
-        }
+        internal Vector3[] RecoveryZones => arena.Zones;
+        internal Vector3 RecoveryHome => craft.Pilot.Home - Vector3.up * SkatMotor.Clearance;
 
         internal void AcceptRecovery(int zone, Vector3 stop)
         {
@@ -207,7 +200,8 @@ namespace Legacy.Vehicles
             var field = Pathfinder.Single.Navigator.field;
             var start = Vector3Int.RoundToInt(craft.transform.position - Vector3.up * SkatMotor.Clearance);
             for (int i = 0; i < 3; i++)
-                if (SkatRoute.HasDropOff(field, start, Approach(arena.Zones[index], index, i))) return true;
+                if (SkatRoute.HasDropOff(field, start, Approach(arena.Zones[index], index, i),
+                    craft.Occupied ? craft.Pilot.CanClearFragments : craft.Body.CanOperate)) return true;
             return false;
         }
 

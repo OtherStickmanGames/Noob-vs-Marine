@@ -15,6 +15,8 @@ public class Projectile : MonoBehaviour
 
     Character owner;
     SkatCraft source;
+    Legacy.Voxel.VoxelFragment roadTarget;
+    int roadGeneration;
     Vector3 previous;
     float lifetime;
     static readonly RaycastHit[] Hits = new RaycastHit[32];
@@ -23,6 +25,8 @@ public class Projectile : MonoBehaviour
     public void Init(Vector3 dir, Character player, SkatCraft vehicle = null)
     {
         source = vehicle;
+        roadTarget = vehicle && vehicle.Pilot ? vehicle.Pilot.RoadTarget : null;
+        roadGeneration = roadTarget ? roadTarget.PoolGeneration : 0;
         lifetime = 0;
         SmokeSeed = Mathf.Repeat(Time.time * 7.31f + (GetInstanceID() & 255) * .618034f, 1f);
         owner = player;
@@ -103,7 +107,8 @@ public class Projectile : MonoBehaviour
                 var center = hit.point - hit.normal * .5f;
                 Blocks.Clear();
                 if (WorldGeneratorInit.Inst)
-                    WorldGeneratorInit.Inst.DestroySphere(center, destructionRadius, Blocks, rebuildImmediate: false);
+                    WorldGeneratorInit.Inst.DestroySphere(center, destructionRadius, Blocks, rebuildImmediate: false,
+                        shot: new Legacy.Voxel.VoxelProjectileHit(hit.point, Direction, speed, damage, source != null));
                 // The first voxel in a sphere can be a neighbour. Storage X is offset by one.
                 Vector3 cell = Vector3Int.FloorToInt(center) + Vector3Int.right;
                 byte block = 0;
@@ -121,7 +126,12 @@ public class Projectile : MonoBehaviour
                 if (fragment != null)
                 {
                     Blocks.Clear();
-                    byte hitId = fragment.DestroySphereAtHit(hit.point, hit.normal, destructionRadius, Blocks);
+                    // Only the struck, designated obstacle receives the wider cut.
+                    // Never change the pooled projectile's terrain or blast radius.
+                    bool clearing = fragment == roadTarget && fragment.PoolGeneration == roadGeneration &&
+                        fragment.SolidCount <= Legacy.Voxel.FragmentNavigation.SmashableLimit;
+                    int cut = clearing ? Mathf.Max(1, destructionRadius) : destructionRadius;
+                    byte hitId = fragment.DestroySphereAtHit(hit.point, hit.normal, cut, Blocks);
                     if (fragment.IsActiveFragment)
                     {
                         var si = WorldGeneratorInit.Inst ? WorldGeneratorInit.Inst.StructuralIntegrity : null;
@@ -141,10 +151,9 @@ public class Projectile : MonoBehaviour
                         fx.BlockImpact(this, hit, hitId);
                     break;
                 }
-                var debris = hit.transform.gameObject;
-                if (!Grenka.TryRemoveDebris(debris, out byte id)) break;
-                fx.BlockImpact(this, hit, id, hit.transform);
-                Destroy(debris);
+                var debris = hit.transform;
+                if (!Grenka.TryRemoveDebris(debris.gameObject, out byte id)) break;
+                fx.BlockImpact(this, hit, id, debris);
                 break;
         }
     }
@@ -154,6 +163,7 @@ public class Projectile : MonoBehaviour
         ShotFeedback.Instance.Stop(this, end);
         owner = null;
         source = null;
+        roadTarget = null;
         gameObject.SetActive(false);
     }
 }

@@ -91,10 +91,18 @@ namespace Legacy.Voxel
             bool IsChunkMeshPending(int3 key);
         }
 
+        struct SeedEdit
+        {
+            public long sequence;
+            public int3 removed;
+            public VoxelProjectileHit shot;
+        }
+
         struct PendingPhysicsActivation
         {
             public VoxelFragment fragment;
             public int poolGeneration;
+            public VoxelProjectileHit shot;
             public List<int3> watchedChunks;
             public int waitFrames;
         }
@@ -127,7 +135,9 @@ namespace Legacy.Voxel
         VoxelChunkVolume volume;
         NativeList<int3> pendingDestroyedSeeds;
         NativeList<int3> pendingSeedQueue;
-        NativeHashSet<int3> pendingSeedSet;
+        NativeHashMap<int3, SeedEdit> pendingSeedEdits;
+        long editSequence;
+        SeedEdit activeEdit;
         NativeList<PendingVolumeEdit> pendingVolumeEdits;
         NativeList<int3> pendingBlockRemovedEvents;
 
@@ -135,6 +145,7 @@ namespace Legacy.Voxel
         int groundedEpoch = 1;
         int activeSeedEpoch;
         int3 activeSeed;
+        int3 fractureCell;
 
         NativeList<MinHeapNode> heap;
         NativeHashSet<int3> visitedSet;
@@ -209,6 +220,7 @@ namespace Legacy.Voxel
 
         // Pools
         readonly Stack<VoxelFragment> fragmentPool = new Stack<VoxelFragment>(16);
+        int nextPoolSlot;
         readonly List<VoxelFragment> activeFragments = new List<VoxelFragment>(32);
         readonly Stack<BoxCollider> colliderPool = new Stack<BoxCollider>(64);
         readonly Stack<List<int3>> watchedChunkListPool = new Stack<List<int3>>(16);
@@ -240,6 +252,13 @@ namespace Legacy.Voxel
         static readonly ProfilerMarker SplitMarker = new ProfilerMarker("VoxelStructural.Split");
 
         public int ActiveFragmentCount => activeFragments.Count;
+        public event Action<FragmentEffect> FragmentEffectRequested;
+
+        internal void EmitFragmentEffect(FragmentEffect effect)
+        {
+            if (!disposed && effect.block != 0 && effect.blocks > 0)
+                FragmentEffectRequested?.Invoke(effect);
+        }
         public int PooledFragmentCount => fragmentPool.Count;
         public int PooledColliderCount => colliderPool.Count;
         public int TotalDetachedIslands => totalDetachedIslands;
@@ -314,7 +333,7 @@ namespace Legacy.Voxel
 
             pendingDestroyedSeeds = new NativeList<int3>(256, Allocator.Persistent);
             pendingSeedQueue = new NativeList<int3>(512, Allocator.Persistent);
-            pendingSeedSet = new NativeHashSet<int3>(512, Allocator.Persistent);
+            pendingSeedEdits = new NativeHashMap<int3, SeedEdit>(512, Allocator.Persistent);
             pendingVolumeEdits = new NativeList<PendingVolumeEdit>(256, Allocator.Persistent);
             pendingBlockRemovedEvents = new NativeList<int3>(512, Allocator.Persistent);
 
@@ -449,6 +468,7 @@ namespace Legacy.Voxel
                 go.transform.SetParent(host.FragmentParent, false);
 
             var frag = go.AddComponent<VoxelFragment>();
+            frag.poolSlot = nextPoolSlot++;
             frag.owner = this;
             frag.EnsureComponents(host.SharedMaterial);
             frag.ResetForPool();
@@ -665,7 +685,7 @@ namespace Legacy.Voxel
         /// Finalizes a sphere/cylinder edit batch by queuing only surviving surface 6-neighbors around the crater
         /// instead of every interior air cell.
         /// </summary>
-        public void EndEditBatch(Vector3 worldCenter, int radius, bool recordBlast = true)
+        public void EndEditBatch(Vector3 worldCenter, int radius, bool recordBlast = true, VoxelProjectileHit shot = default)
         {
             if (disposed)
                 return;
@@ -678,22 +698,24 @@ namespace Legacy.Voxel
                 lastBlastTime = Time.time;
             }
 
+            var edit = new SeedEdit { sequence = ++editSequence, shot = shot };
             int count = pendingDestroyedSeeds.Length;
             for (int i = 0; i < count; i++)
             {
                 int3 p = pendingDestroyedSeeds[i];
-                EnqueueNeighborSeed(new int3(p.x, p.y + 1, p.z));
-                EnqueueNeighborSeed(new int3(p.x + 1, p.y, p.z));
-                EnqueueNeighborSeed(new int3(p.x - 1, p.y, p.z));
-                EnqueueNeighborSeed(new int3(p.x, p.y, p.z + 1));
-                EnqueueNeighborSeed(new int3(p.x, p.y, p.z - 1));
-                EnqueueNeighborSeed(new int3(p.x, p.y - 1, p.z));
+                edit.removed = p;
+                EnqueueNeighborSeed(new int3(p.x, p.y + 1, p.z), edit);
+                EnqueueNeighborSeed(new int3(p.x + 1, p.y, p.z), edit);
+                EnqueueNeighborSeed(new int3(p.x - 1, p.y, p.z), edit);
+                EnqueueNeighborSeed(new int3(p.x, p.y, p.z + 1), edit);
+                EnqueueNeighborSeed(new int3(p.x, p.y, p.z - 1), edit);
+                EnqueueNeighborSeed(new int3(p.x, p.y - 1, p.z), edit);
             }
 
             pendingDestroyedSeeds.Clear();
         }
 
-        void EnqueueNeighborSeed(int3 p)
+        void EnqueueNeighborSeed(int3 p, in SeedEdit edit)
         {
             if (p.y <= 0)
                 return;
@@ -701,8 +723,10 @@ namespace Legacy.Voxel
             if (host.AnchorOuterWalls && (p.x < 0 || p.x >= host.MapWidth || p.z < 0 || p.z >= host.MapHeight))
                 return;
 
-            if (pendingSeedSet.Add(p))
+            if (pendingSeedEdits.TryAdd(p, edit))
                 pendingSeedQueue.Add(p);
+            else
+                pendingSeedEdits[p] = edit;
         }
 
         public int DamageFragmentsInSphere(Vector3 worldCenter, int radius, List<DestructedBlockData> destroyedBlocks = null)
@@ -935,7 +959,8 @@ namespace Legacy.Voxel
                 int last = pendingSeedQueue.Length - 1;
                 int3 seed = pendingSeedQueue[last];
                 pendingSeedQueue.RemoveAt(last);
-                pendingSeedSet.Remove(seed);
+                activeEdit = pendingSeedEdits[seed];
+                pendingSeedEdits.Remove(seed);
 
                 byte id = ReadOrMirrorWorldVoxel(seed, out bool isAnchor);
                 if (id == 0 || isAnchor)
@@ -949,6 +974,7 @@ namespace Legacy.Voxel
                 }
 
                 activeSeed = seed;
+                fractureCell = seed;
                 activeSeedEpoch = groundedEpoch;
                 heap.Clear();
                 visitedSet.Clear();
@@ -1163,7 +1189,8 @@ namespace Legacy.Voxel
 
         void ReEnqueueSeed(int3 seed)
         {
-            if (pendingSeedSet.Add(seed))
+            // A newer hit may already have queued this seed while the search was running.
+            if (pendingSeedEdits.TryAdd(seed, activeEdit))
                 pendingSeedQueue.Add(seed);
         }
 
@@ -1229,6 +1256,13 @@ namespace Legacy.Voxel
             for (int i = detachCopyIndex; i < end; i++)
             {
                 int3 p = visitedList[i];
+                // Several support cuts can share one island. Use its latest edit exactly once,
+                // even when an older search was requeued ahead of the final cut.
+                if (pendingSeedEdits.TryGetValue(p, out SeedEdit edit) && edit.sequence > activeEdit.sequence)
+                {
+                    activeEdit = edit;
+                    fractureCell = p;
+                }
                 int3 ck = VoxelChunkVolume.WorldToChunk(p, size);
                 if (!host.TryGetChunk(ck, out Chunck chunk) || chunk == null || !chunk.blocks.IsCreated)
                     continue;
@@ -1356,6 +1390,7 @@ namespace Legacy.Voxel
             int strideX = dims.y * dims.z;
             int chunkSize = host.ChunkSize;
             detachedChunkKeysScratch.Clear();
+            PendingDetachBlock seam = default;
 
             for (int i = 0; i < detachStaging.Length; i++)
             {
@@ -1365,6 +1400,7 @@ namespace Legacy.Voxel
 
                 if (cleared)
                 {
+                    if (seam.id == 0 || entry.pos.Equals(fractureCell)) seam = entry;
                     pendingBlockRemovedEvents.Add(entry.pos);
                     detachedChunkKeysScratch.Add(VoxelChunkVolume.WorldToChunk(entry.pos, chunkSize));
                 }
@@ -1435,16 +1471,23 @@ namespace Legacy.Voxel
                 {
                     fragment = fragment,
                     poolGeneration = fragment.poolGeneration,
+                    shot = activeEdit.shot,
                     watchedChunks = watched,
                     waitFrames = 0
                 });
             }
             else
             {
-                ActivateDynamicPhysics(fragment);
+                ActivateDynamicPhysics(fragment, activeEdit.shot);
             }
 
             totalDetachedIslands++;
+            // The exposed face lies halfway between the surviving cell and the cut.
+            // World voxel storage is offset by +1 on X.
+            Vector3 outward = ((Vector3)(float3)(activeEdit.removed - seam.pos)).normalized;
+            Vector3 face = new Vector3(seam.pos.x - .5f, seam.pos.y + .5f, seam.pos.z + .5f) + outward * .5f;
+            fragment.contactMaterial = seam.id;
+            EmitFragmentEffect(new FragmentEffect(face, outward, seam.id, liveSolidCount));
 
             if (modifiedMidDetach)
             {
@@ -1457,7 +1500,7 @@ namespace Legacy.Voxel
             phase = WorkPhase.Idle;
         }
 
-        void ActivateDynamicPhysics(VoxelFragment fragment)
+        void ActivateDynamicPhysics(VoxelFragment fragment, in VoxelProjectileHit shot)
         {
             if (fragment == null || !fragment.IsActiveFragment || fragment.body == null)
                 return;
@@ -1467,6 +1510,7 @@ namespace Legacy.Voxel
             fragment.body.linearVelocity = Vector3.zero;
             fragment.body.angularVelocity = Vector3.zero;
             fragment.body.WakeUp();
+            fragment.ApplyProjectileImpulse(shot, settings.shotImpulse, settings.maxLinearSpeed, settings.maxAngularSpeed, addLift: false);
             ApplyOptionalBlastImpulse(fragment);
         }
 
@@ -1518,7 +1562,7 @@ namespace Legacy.Voxel
 
                 ReturnWatchedChunkList(entry.watchedChunks);
                 pendingPhysicsActivations.RemoveAt(i);
-                ActivateDynamicPhysics(entry.fragment);
+                ActivateDynamicPhysics(entry.fragment, entry.shot);
             }
         }
 
@@ -1979,6 +2023,7 @@ namespace Legacy.Voxel
                 && target.editVersion == rebuildSnapshotEditVersion)
             {
                 ApplyMeshScratchToFragment(target);
+                target.needsMeshRebuild = false;
             }
 
             phase = WorkPhase.FragmentRebuildingColliders;
@@ -2063,6 +2108,7 @@ namespace Legacy.Voxel
                 && target.editVersion == rebuildSnapshotEditVersion)
             {
                 ApplyColliderBoxesToFragment(target, rebuildSnapshotOriginLocal);
+                target.needsColliderRebuild = false;
                 target.ApplyMassFromWeight();
                 if (target.body != null && !target.body.isKinematic)
                     target.body.WakeUp();
@@ -2092,6 +2138,11 @@ namespace Legacy.Voxel
                 return;
             }
 
+            // Sample the cut in the original grid before the primary piece changes pivot.
+            int separated = activeFragment.SolidCount - primaryTargetSolidCount;
+            var splitPoint = splitSourcePos + splitSourceRot * activeFragment.cutLocal;
+            var splitNormal = splitSourceRot * activeFragment.cutNormalLocal;
+            byte splitBlock = activeFragment.cutBlock;
             activeFragment.SetGridFromBuffer(
                 primaryTargetDims,
                 primaryTargetOriginLocal,
@@ -2113,6 +2164,7 @@ namespace Legacy.Voxel
                 activeFragment.body.WakeUp();
             }
 
+            bool spawned = false;
             for (int i = 0; i < stagedSplitPieces.Count; i++)
             {
                 StagedSplitPiece staged = stagedSplitPieces[i];
@@ -2128,10 +2180,14 @@ namespace Legacy.Voxel
                 piece.body.linearVelocity = staged.linVel;
                 piece.body.angularVelocity = splitSourceAngVel;
                 piece.body.WakeUp();
+                piece.contactMaterial = splitBlock;
+                spawned = true;
                 totalSplitPieces++;
             }
 
             stagedSplitPieces.Clear();
+            if (spawned)
+                EmitFragmentEffect(new FragmentEffect(splitPoint, splitNormal, splitBlock, separated));
             activeFragment = null;
             phase = WorkPhase.Idle;
         }
@@ -2183,6 +2239,8 @@ namespace Legacy.Voxel
         void ApplyColliderBoxesToFragment(VoxelFragment fragment, Vector3 gridOriginLocal)
         {
             ReturnFragmentColliders(fragment);
+            fragment.colliderRevision++;
+            fragment.colliderEditVersion = fragment.editVersion;
 
             int count = boxesScratch.Length;
             for (int i = 0; i < count; i++)
@@ -2266,7 +2324,7 @@ namespace Legacy.Voxel
             volume.Dispose();
             if (pendingDestroyedSeeds.IsCreated) pendingDestroyedSeeds.Dispose();
             if (pendingSeedQueue.IsCreated) pendingSeedQueue.Dispose();
-            if (pendingSeedSet.IsCreated) pendingSeedSet.Dispose();
+            if (pendingSeedEdits.IsCreated) pendingSeedEdits.Dispose();
             if (pendingVolumeEdits.IsCreated) pendingVolumeEdits.Dispose();
             if (pendingBlockRemovedEvents.IsCreated) pendingBlockRemovedEvents.Dispose();
 

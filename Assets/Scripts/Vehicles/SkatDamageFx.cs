@@ -1,9 +1,13 @@
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Legacy.Vehicles
 {
     public sealed partial class SkatVoxels
     {
+        static readonly ProfilerMarker ImpactFxMarker = new("Skat.Damage.ImpactFx");
+        static readonly ProfilerMarker VentFxMarker = new("Skat.Damage.VentFx");
+
         // Four pods, power bay, rotating post. Damage is read from surviving
         // cells; the effects never modify gameplay or allocate particle objects.
         static readonly Part[] vents =
@@ -22,6 +26,7 @@ namespace Legacy.Vehicles
 
             var fx = ShotFeedback.Instance;
             if (!fx || Time.time < nextImpact || cutCount == 0) return;
+            using var sample = ImpactFxMarker.Auto();
             nextImpact = Time.time + .065f;
             int cell = cuts[0];
             var local = Origin + new Vector3(cell % Width + .5f, cell / Width % Height + .5f, cell / Plane + .5f) * Unit;
@@ -34,6 +39,7 @@ namespace Legacy.Vehicles
         {
             var fx = ShotFeedback.Instance;
             if (smoking == 0 || !fx || Time.time < nextPuff || SkatCraft.InputBlocked) return;
+            using var sample = VentFxMarker.Auto();
             int level = fx.VehicleDetail(transform.position + Vector3.up);
             nextPuff = Time.time + (level == 0 ? .4f : level == 1 ? .28f : level == 2 ? .14f : .095f);
             if (level == 0) return;

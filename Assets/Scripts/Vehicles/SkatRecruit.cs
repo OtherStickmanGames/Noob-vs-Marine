@@ -1,3 +1,4 @@
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Legacy.Vehicles
@@ -6,6 +7,9 @@ namespace Legacy.Vehicles
     // and the driver takes over when boarding has finished.
     internal sealed class SkatRecruit
     {
+        static readonly ProfilerMarker ApproachMarker = new("Skat.Recruit.Approach");
+        static readonly ProfilerMarker FindDriverMarker = new("Skat.Recruit.FindDriver");
+
         const float Range = 35f;
         const float Arrival = .65f;
         readonly SkatCraft craft;
@@ -44,6 +48,7 @@ namespace Legacy.Vehicles
                 if (!agent) return;
             }
 
+            using var sample = ApproachMarker.Auto();
             var actor = Candidate;
             if (!actor || !actor.isActiveAndEnabled || actor.IsStun || actor.IsAnig || actor.grenkaThrowing ||
                 !motor || motor.Sleep || !motor.isActiveAndEnabled || !actor.characterController ||
@@ -119,6 +124,7 @@ namespace Legacy.Vehicles
 
         void FindDriver(bool dispatch)
         {
+            using var sample = FindDriverMarker.Auto();
             float shortest = float.PositiveInfinity;
             var hull = craft.transform;
             // Dispatch a single infantryman from his own drop zone only while

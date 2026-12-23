@@ -1,3 +1,4 @@
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Legacy.Vehicles
@@ -9,6 +10,14 @@ namespace Legacy.Vehicles
         const float PlayerGrace = 12f;
         const float Cruise = 14f;
         const float Arrival = 2.1f;
+        static readonly ProfilerMarker UpdateMarker = new("Skat.Driver.Update");
+        static readonly ProfilerMarker DriveMarker = new("Skat.Driver.Drive");
+        static readonly ProfilerMarker PlanRouteMarker = new("Skat.Driver.PlanRoute");
+        static readonly ProfilerMarker RecoveryMarker = new("Skat.Driver.Recovery");
+        static readonly ProfilerMarker ReverseMarker = new("Skat.Driver.Reverse");
+        static readonly ProfilerMarker TrafficMarker = new("Skat.Driver.TrafficAhead");
+        static readonly ProfilerMarker TurnClearanceMarker = new("Skat.Driver.TurnClearance");
+
         readonly SkatRoute route = new SkatRoute();
         readonly Collider[] traffic = new Collider[32];
         SkatCraft craft;
@@ -55,6 +64,7 @@ namespace Legacy.Vehicles
         {
             slot = arena.Slot * 2 + (craft.Team == Character.Team.One ? 0 : 1);
             recruit.Cancel();
+            ResetDispatch();
             Home = home;
             Remote = arena.Remote;
             InfantrySpawn = arena.Spawn;
@@ -87,6 +97,7 @@ namespace Legacy.Vehicles
 
         void Update()
         {
+            using var sample = UpdateMarker.Auto();
             var game = GameManager.Single;
             if (!craft || !craft.isActiveAndEnabled || !game || game.GameComplete || orders == null)
             {
@@ -110,6 +121,11 @@ namespace Legacy.Vehicles
                 if (craft.Stuck || !Pathfinder.Single || !Pathfinder.Single.Ready || Time.time < availableAt ||
                     (actor && !actor.IsAnig && !VehicleSeat.For(actor) && actor.team == craft.Team &&
                         Distance(actor.transform.position, transform.position) < 7f))
+                {
+                    recruit.Cancel();
+                    return;
+                }
+                if (!CanDispatch(Pathfinder.Single.Navigator))
                 {
                     recruit.Cancel();
                     return;
@@ -138,6 +154,7 @@ namespace Legacy.Vehicles
             if (!departing)
             {
                 departing = true;
+                Launch(Pathfinder.Single.Navigator);
                 craft.Companion.Call();
                 progressPoint = transform.position;
                 progressAt = Time.time;
@@ -149,6 +166,7 @@ namespace Legacy.Vehicles
                 progressAt = Time.time;
                 return;
             }
+            if (HandleFragments(Pathfinder.Single.Navigator)) return;
             if (meeting != null && meeting.Tick(this, Pathfinder.Single.Navigator)) return;
             if (crossing != Crossing.None)
             {
@@ -163,14 +181,17 @@ namespace Legacy.Vehicles
                 launchUntil = 0;
             }
             float idle = Time.time - progressAt;
-            if (meeting == null && arrivedAt == 0 && (recovering || idle > 7) &&
+            bool noPath = route.Count == 0 && !route.Searching && (failures >= 2 || Order == SkatOrder.None);
+            if (meeting == null && arrivedAt == 0 && (recovering || idle > (noPath ? 2.5f : 5f)) &&
                 Recover(Pathfinder.Single.Navigator, idle)) return;
             if (meeting == null && !route.Searching && Time.time >= launchUntil &&
                 orders.Choose(arrivedAt > 0 && Time.time - arrivedAt >= 3.5f, arrivedAt == 0 && idle > 7))
             {
                 orderAt = Time.time;
                 if (arrivedAt > 0) { progressAt = Time.time; triedRecovery = false; }
-                arrivedAt = blockedAt = reverseUntil = avoidUntil = 0;
+                // A new order does not remove a stationary hull in front of us.
+                if (arrivedAt > 0) avoidUntil = 0;
+                arrivedAt = blockedAt = reverseUntil = 0;
                 failures = 0;
                 Destination = orders.Goal;
                 Replan();
@@ -178,7 +199,10 @@ namespace Legacy.Vehicles
             if (arrivedAt > 0 || Order == SkatOrder.None)
             {
                 Stop();
-                if (arrivedAt == 0 && idle > 12f && Time.time >= launchUntil) Leave();
+                // If every order and the recovery search failed, there is no
+                // pending path to wait for. Let dispatch retry after a change.
+                bool outOfOptions = triedRecovery && failures >= 3 && !route.Searching && Time.time >= avoidUntil;
+                if (arrivedAt == 0 && (idle > 12f || outOfOptions) && Time.time >= launchUntil) BlockAndLeave();
                 return;
             }
             Drive(Pathfinder.Single.Navigator);
@@ -188,20 +212,31 @@ namespace Legacy.Vehicles
         // vehicle. Only real movement rearms it, never another failed plan.
         bool Recover(SurfaceNavigator nav, float idle)
         {
+            using var sample = RecoveryMarker.Auto();
             if (!recovering)
             {
-                if (triedRecovery || Time.time < avoidUntil || (route.Searching && idle < 10)) return false;
+                if (triedRecovery || (route.Searching && idle < 8)) return false;
+                if (Time.time < avoidUntil && route.Count != 0 && idle < 6) return false;
                 Stop();
                 if (craft.Motor.Speed > .8f) return idle < 12;
                 triedRecovery = recovering = true;
-                route.BeginRecovery(nav, transform.position, orders);
+                route.ClearSmall = CanClearFragments;
+                route.StartForward = transform.forward;
+                route.BeginRecovery(nav, transform.position, orders, Time.time < avoidUntil ? avoid : Vector3.zero);
             }
             Stop();
             route.Advance(nav);
-            if (route.Searching && idle < 16) return true;
+            if (route.Searching && idle < 12) return true;
             recovering = false;
             if (route.Count == 0)
             {
+                // A normal destination and the search over all alternatives
+                // both failed from this position. Recheck changes off-seat.
+                if (route.Exhausted && (failures >= 2 || Order == SkatOrder.None))
+                {
+                    BlockAndLeave();
+                    return true;
+                }
                 Replan();
                 return false;
             }
@@ -211,7 +246,7 @@ namespace Legacy.Vehicles
             next = route.IsPassage(1) ? 0 : 1;
             PlanCount++;
             failures = 0;
-            blockedAt = reverseUntil = avoidUntil = 0;
+            blockedAt = reverseUntil = 0;
             orderAt = Time.time;
             launchUntil = Time.time + 3;
             return true;
@@ -219,22 +254,32 @@ namespace Legacy.Vehicles
 
         void Drive(SurfaceNavigator nav)
         {
+            using var sample = DriveMarker.Auto();
             var pos = transform.position;
             var ground = pos - Vector3.up * SkatMotor.Clearance;
             float speed = craft.Motor.Speed;
-            if (Time.time - progressAt > 12f && Time.time >= launchUntil) { Leave(); return; }
+            if (Time.time - progressAt > 12f && Time.time >= launchUntil) { BlockAndLeave(); return; }
 
             Vector3 forward = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
             if (Time.time < reverseUntil)
             {
+                using var reverseSample = ReverseMarker.Auto();
+                // A short reverse only needs room for the stern and the
+                // current stopping distance. Check again before every input.
+                float rear = 3.8f + speed * .15f + speed * speed / 84f;
                 if (route.Clear(nav.field, ground, ground - forward * 2f) &&
-                    !TrafficAhead(pos, -forward, 5.5f, out _))
+                    !TrafficAhead(pos, -forward, rear, out _))
                 {
                     Braking = false;
-                    craft.Steer(new Vector2(0, -.35f));
+                    // In a short gap, full reverse reaches its braking limit
+                    // before the nose has cleared the obstacle. Creep instead.
+                    float throttle = TrafficAhead(pos, -forward, 5.5f, out _) ? .14f : .35f;
+                    craft.Steer(new Vector2(0, -throttle));
                     return;
                 }
                 reverseUntil = 0;
+                Stop();
+                return;
             }
             if (route.Count > 0 && !route.Valid(nav, next))
             {
@@ -245,10 +290,13 @@ namespace Legacy.Vehicles
             {
                 Stop();
                 if (Time.time < checkAt || speed > .8f) return;
+                using var planSample = PlanRouteMarker.Auto();
                 if (!route.Searching)
                 {
+                    route.ClearSmall = CanClearFragments;
                     if (ContinueOnStrip(nav, ground, forward)) return;
                     Destination = orders.Approach(failures);
+                    route.StartForward = transform.forward;
                     route.Begin(nav, pos, Destination, Time.time < avoidUntil ? avoid : Vector3.zero);
                 }
                 route.Advance(nav);
@@ -264,6 +312,12 @@ namespace Legacy.Vehicles
                 orderAt = Time.time;
             }
 
+            if (next == 0 && route.AlignedStart)
+            {
+                BeginCrossing(nav);
+                SetCrossing(Crossing.Align);
+                return;
+            }
             int last = route.Count - 1;
             while (next < last && !route.IsPassage(next + 1) &&
                 Distance(pos, route[next]) < (route.TightTurn(next) ? .25f : 2.3f) &&
@@ -279,6 +333,7 @@ namespace Legacy.Vehicles
                 if (speed < .5f)
                 {
                     arrivedAt = Time.time;
+                    ResetCrossingRecovery();
                 }
                 return;
             }
@@ -311,11 +366,11 @@ namespace Legacy.Vehicles
             float horizon = 4.6f + speed * .15f + speed * speed / 84f;
             if (TrafficAhead(pos, forward, horizon, out Vector3 obstacle))
             {
-                // An obstacle can still be directly ahead after replanning.
-                // Turn in place only if the entire pivot clearance is free.
-                if (speed < .3f && Time.time < avoidUntil && Mathf.Abs(angle) > 12f &&
-                    !PivotBlocked(pos))
+                // A safe turn away from an obstacle need not wait for a new
+                // plan. Check the sweep again each frame before steering.
+                if (speed < .3f && Mathf.Abs(angle) > 12f && !TurnBlocked(pos, forward, angle))
                 {
+                    blockedAt = 0;
                     Braking = false;
                     craft.Steer(new Vector2(Mathf.Clamp(angle / 30f, -1, 1), 0));
                     return;
@@ -324,7 +379,8 @@ namespace Legacy.Vehicles
                 if (blockedAt == 0) blockedAt = Time.time;
                 if (Time.time - blockedAt > 1.8f)
                 {
-                    if (speed < .3f && Time.time >= nextReverse && PivotBlocked(pos))
+                    if (speed < .3f && Time.time >= nextReverse &&
+                        (PivotBlocked(pos) || Time.time < avoidUntil))
                     {
                         reverseUntil = Time.time + .8f;
                         nextReverse = Time.time + 5;
@@ -372,17 +428,40 @@ namespace Legacy.Vehicles
             craft.Steer(new Vector2(turn, desired / SkatMotor.TopSpeed));
         }
 
-        bool TrafficAhead(Vector3 pos, Vector3 forward, float through, out Vector3 obstacle)
+        bool TrafficAhead(Vector3 pos, Vector3 forward, float through, out Vector3 obstacle, bool hullsOnly = false)
         {
+            using var sample = TrafficMarker.Auto();
             var centre = pos + Vector3.up * .8f + forward * ((through + 2f) * .5f);
             int count = Physics.OverlapBoxNonAlloc(centre, new Vector3(1.75f, 1.12f, (through - 2f) * .5f),
-                traffic, Quaternion.LookRotation(forward), ~(1 << 9), QueryTriggerInteraction.Ignore);
+                traffic, Quaternion.LookRotation(forward), hullsOnly ? 1 << 2 : ~(1 << 9), QueryTriggerInteraction.Ignore);
             obstacle = pos + forward * through;
             return Blocked(count, ref obstacle);
         }
 
+        // At full yaw, braking takes about seven degrees plus a physics
+        // step. Enclose the next 14 degrees around their midpoint, including
+        // the outer corners. A bystander behind a straight approach need not
+        // clear the entire circumscribed circle.
+        bool TurnBlocked(Vector3 pos, Vector3 forward, float angle)
+        {
+            using var sample = TurnClearanceMarker.Auto();
+            float half = Mathf.Clamp(angle * .5f, -7f, 7f);
+            float sweep = Mathf.Abs(half) * Mathf.Deg2Rad;
+            var mid = Quaternion.AngleAxis(half, Vector3.up) * Quaternion.LookRotation(forward);
+            var center = pos + Vector3.up * .8f;
+            var extent = new Vector3(1.54f + 3 * sweep, 1.12f, 3.04f + 1.5f * sweep);
+            int count = Physics.OverlapBoxNonAlloc(center, extent, traffic, mid, ~(1 << 9), QueryTriggerInteraction.Ignore);
+            if (!Blocked(count, ref center)) return false;
+            // The enclosing box has corners outside the full turning circle.
+            // A parked car just beyond that circle cannot prevent this turn.
+            count = Physics.OverlapCapsuleNonAlloc(pos - Vector3.up * .32f, pos + Vector3.up * 1.92f,
+                3.4f, traffic, ~(1 << 9), QueryTriggerInteraction.Ignore);
+            return Blocked(count, ref pos);
+        }
+
         bool PivotBlocked(Vector3 pos)
         {
+            using var sample = TurnClearanceMarker.Auto();
             int count = Physics.OverlapSphereNonAlloc(pos + Vector3.up * .8f, 3.4f,
                 traffic, ~(1 << 9), QueryTriggerInteraction.Ignore);
             return Blocked(count, ref pos);
@@ -439,6 +518,9 @@ namespace Legacy.Vehicles
 
         void ResetTrip()
         {
+            ResetCrossingRecovery();
+            dispatch = Dispatch.Idle;
+            ResetFragments();
             crossing = Crossing.None;
             meeting?.End();
             lastPartner = null;
@@ -457,6 +539,9 @@ namespace Legacy.Vehicles
 
         void OnDisable()
         {
+            dispatch = Dispatch.Idle;
+            ResetFragments();
+            route.Dispose();
             meeting?.End();
             recruit?.Cancel();
             if (Driving) Stop();

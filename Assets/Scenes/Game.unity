@@ -1891,6 +1891,21 @@ MonoBehaviour:
   size: 16
   startupFrameBudgetMs: 14
   runtimeFrameBudgetMs: 16.6
+  enableStructuralIntegrity: 1
+  structuralSettings:
+    frameBudgetMs: 2
+    maxExpansionsPerBatch: 512
+    extractBlocksPerBatch: 256
+    maxDetachableVoxels: 4096
+    maxCollidersPerFragment: 48
+    maxActiveFragments: 32
+    initialPoolSize: 8
+    fragmentLifetime: 45
+    maxDetachBlastImpulse: 3.5
+    shotImpulse: 10
+    explosionImpulse: 65
+    maxLinearSpeed: 24
+    maxAngularSpeed: 16
 --- !u!4 &491976620
 Transform:
   m_ObjectHideFlags: 0
@@ -5699,7 +5714,7 @@ MonoBehaviour:
   pathfinder: {fileID: 491976622}
   chooseTeamLogic: {fileID: 1162149264}
   respawnDelay: 3
-  teamSize: 20
+  teamSize: 12
   needAnniged: 50
   playerFollowCamera: {fileID: 1112296793}
   ragdollFollowCamera: {fileID: 5853720593181634397}

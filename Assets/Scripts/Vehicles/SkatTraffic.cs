@@ -1,3 +1,4 @@
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Legacy.Vehicles
@@ -6,11 +7,14 @@ namespace Legacy.Vehicles
     // navigation voxels, and clearing a door never requires a physics query.
     internal static class SkatTraffic
     {
+        static readonly ProfilerMarker SnapshotMarker = new("Skat.Traffic.Snapshot");
+        static readonly ProfilerMarker YieldMarker = new("Skat.Traffic.PedestrianYield");
+
         struct Lane
         {
             public Vector3 centre, right, forward;
             public float front, rear;
-            public bool reserveDoor;
+            public bool reserveDoor, turning;
 
             public float Overlap(Vector3 point)
             {
@@ -19,6 +23,7 @@ namespace Legacy.Vehicles
                 float x = Mathf.Abs(Vector3.Dot(d, right)), z = Vector3.Dot(d, forward);
                 float room = Mathf.Min(2.2f - x, 3.6f - Mathf.Abs(z));
                 if (reserveDoor) room = Mathf.Max(room, Mathf.Min(3.6f - x, 2.35f - Mathf.Abs(z)));
+                if (turning) room = Mathf.Max(room, 4f - Mathf.Sqrt(x * x + z * z));
                 if (front > 0) room = Mathf.Max(room, Mathf.Min(2.7f - x, Mathf.Min(front - z, rear + z)));
                 return Mathf.Max(0, room);
             }
@@ -38,6 +43,7 @@ namespace Legacy.Vehicles
 
         static void Snapshot()
         {
+            using var sample = SnapshotMarker.Auto();
             frame = Time.frameCount;
             count = 0;
             var game = GameManager.Single;
@@ -56,6 +62,7 @@ namespace Legacy.Vehicles
                      (craft.Body.CanDrive || craft.Body.CanOperate));
                 if (craft.Driver.Occupant && craft.Body.CanDrive)
                 {
+                    lane.turning = craft.Pilot.PreparingTurn;
                     // Reserve room to set off in either direction. Extend only the
                     // leading end while coasting or reversing, up to eight blocks.
                     float speed = Vector3.Dot(craft.GetComponent<Rigidbody>().linearVelocity, forward);
@@ -74,6 +81,7 @@ namespace Legacy.Vehicles
                 var lane = lanes[i];
                 var delta = feet - lane.centre;
                 if (delta.sqrMagnitude > 13f * 13f || lane.Overlap(feet) <= 0) continue;
+                using var sample = YieldMarker.Auto();
                 float x = Vector3.Dot(delta, lane.right), z = Vector3.Dot(delta, lane.forward);
                 if (!field.Visible(feet + Vector3.up, lane.centre + Vector3.up)) continue;
 

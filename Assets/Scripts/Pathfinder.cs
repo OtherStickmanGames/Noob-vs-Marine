@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using Legacy.Voxel;
 using Unity.Collections;
 using Unity.Jobs;
 using Unity.Mathematics;
@@ -39,6 +40,8 @@ public sealed class Pathfinder : MonoBehaviour
     AIOptimizator registry;
     int spawnFrame = -1;
     WorldGeneratorInit world;
+    FragmentNavigation fragments;
+    public double FragmentMilliseconds => fragments?.LastMilliseconds ?? 0;
     PathfinderAgent active;
     Character destination;
     int revision;
@@ -67,6 +70,8 @@ public sealed class Pathfinder : MonoBehaviour
     {
         if (world.heightMap > 63) throw new InvalidOperationException("Navigation supports maps up to 63 blocks tall.");
         var nav = Navigator = new SurfaceNavigator(world.MapWidth, world.MapDepth, Settings.fineStep, Settings.adaptive);
+        if (world.StructuralIntegrity != null)
+            fragments = new FragmentNavigation(nav, world.StructuralIntegrity.Settings.maxActiveFragments);
         world.BlockRemoved += BlockRemoved;
         double deadline = Time.realtimeSinceStartupAsDouble + Settings.startupMilliseconds * .001;
         foreach (var pair in world.chuncks)
@@ -192,9 +197,21 @@ public sealed class Pathfinder : MonoBehaviour
         reports.RemoveAt(i);
     }
 
+    public void ExecuteFragmentAvoidance(NativeArray<AgentFrame> inputs, NativeArray<AgentDecision> output)
+    {
+        if (world && world.StructuralIntegrity != null)
+            fragments?.Tick(Time.frameCount, world.StructuralIntegrity, inputs, output);
+    }
+
     void LateUpdate()
     {
         if (!Ready || Time.deltaTime <= 0 || GameManager.IsGameplayInputBlocked) return;
+        if (fragments != null && world && world.StructuralIntegrity != null)
+        {
+            fragments.Tick(Time.frameCount, world.StructuralIntegrity);
+            // Do not spend the A* budget finishing a deferred fragment refresh.
+            if (fragments.RefreshPending) return;
+        }
         double deadline = Time.realtimeSinceStartupAsDouble + Settings.milliseconds * .001;
         for (int i = reports.Length - 1; i >= 0; i--) if (reports[i].expiry <= Time.time) Forget(i);
         while (Navigator.DirtyCount > 0)
@@ -250,6 +267,8 @@ public sealed class Pathfinder : MonoBehaviour
         if (queue.IsCreated) queue.Dispose();
         if (spawnColumns.IsCreated) spawnColumns.Dispose();
         if (spawnResult.IsCreated) spawnResult.Dispose();
+        fragments?.Dispose();
+        fragments = null;
         Navigator?.Dispose();
         Navigator = null;
         if (Single == this) Single = null;

@@ -1,4 +1,5 @@
 using System;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Legacy.Voxel;
@@ -8,6 +9,15 @@ namespace Legacy.Vehicles
 {
     public sealed partial class SkatVoxels
     {
+        static readonly ProfilerMarker CreatePaintMarker = new("Skat.Mesh.CreatePaint");
+        static readonly ProfilerMarker CreateMarker = new("Skat.Mesh.Create");
+        static readonly ProfilerMarker RebuildMarker = new("Skat.Mesh.Rebuild");
+        static readonly ProfilerMarker BuildHullMarker = new("Skat.Mesh.BuildHull");
+        static readonly ProfilerMarker BuildStationMarker = new("Skat.Mesh.BuildStation");
+        static readonly ProfilerMarker UploadMarker = new("Skat.Mesh.Upload");
+        static readonly ProfilerMarker SetDataMarker = new("Skat.Mesh.SetData");
+        static readonly ProfilerMarker UpdateChipsMarker = new("Skat.Mesh.UpdateChips");
+
         Material finish;
         bool ownsFinish;
         Mesh hullMesh, stationMesh, chipMesh;
@@ -54,6 +64,7 @@ namespace Legacy.Vehicles
 
         internal static Material CreatePaint()
         {
+            using var sample = CreatePaintMarker.Auto();
             // The map material stays untouched. Both teams tint the same grey tiles.
             var world = WorldGeneratorInit.Inst;
             var finish = world && world.mat ? new Material(world.mat) :
@@ -66,6 +77,7 @@ namespace Legacy.Vehicles
 
         void CreateMeshes()
         {
+            using var sample = CreateMarker.Auto();
             // Fleet-owned paint survives individual despawns and fragment expiry.
             var fleet = GetComponentInParent<SkatFleet>();
             ownsFinish = !fleet;
@@ -110,6 +122,7 @@ namespace Legacy.Vehicles
 
         void Rebuild()
         {
+            using var sample = RebuildMarker.Auto();
             if (hullDirty) BuildSurface(hullMesh, false);
             if (stationDirty) BuildSurface(stationMesh, true);
             hullDirty = stationDirty = false;
@@ -119,6 +132,7 @@ namespace Legacy.Vehicles
         // both faces even when the two surfaces touch in the rest pose.
         void BuildSurface(Mesh mesh, bool station)
         {
+            using var sample = (station ? BuildStationMarker : BuildHullMarker).Auto();
             Vector3 origin = station ? Origin - Pivot : Origin;
             var cache = station ? stationCache : hullCache;
             int lights = Powered ? 1 : 0;
@@ -314,6 +328,7 @@ namespace Legacy.Vehicles
 
         static void Upload(Mesh mesh)
         {
+            using var sample = UploadMarker.Auto();
             int size = faceCount * 4;
             if (size > vertices.Length)
             {
@@ -351,6 +366,7 @@ namespace Legacy.Vehicles
                 indices[j+4] = n+2;
                 indices[j+5] = n+3;
             }
+            using var setData = SetDataMarker.Auto();
             mesh.Clear();
             if (size > 65535 && mesh.indexFormat != IndexFormat.UInt32) mesh.indexFormat = IndexFormat.UInt32;
             mesh.SetVertices(vertices, 0, size);
@@ -405,6 +421,7 @@ namespace Legacy.Vehicles
             if (hullDirty || stationDirty) Rebuild();
             if (smoking != 0) VentDamage();
             if (!flying) return;
+            using var sample = UpdateChipsMarker.Auto();
             flying = false;
             float now = Time.time;
             var gravity = Physics.gravity;

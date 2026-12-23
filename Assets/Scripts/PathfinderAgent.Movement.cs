@@ -9,6 +9,35 @@ public sealed partial class PathfinderAgent
     bool inFlight, optionalFlight, triedReplan;
     float3 anchor;
     float lastProgress;
+    float2 fragmentNormal;
+    int fragmentHitFrame = -2;
+
+    void OnControllerColliderHit(ControllerColliderHit hit)
+    {
+        if (!motor || inFlight || hit.normal.y >= .7071f ||
+            hit.gameObject.layer != Legacy.Voxel.VoxelFragment.FragmentLayer) return;
+        float2 normal = math.normalizesafe(new float2(hit.normal.x, hit.normal.z));
+        if (math.dot(normal, (float2)motor.Movenment) > -.25f) return;
+        fragmentNormal = normal;
+        fragmentHitFrame = Time.frameCount;
+    }
+
+    void LeaveFragment(AgentDecision move)
+    {
+        if (route.Length > 0 && move.waypoint >= 0)
+        {
+            // Do not immediately plan the same blocked first step after backing out.
+            avoid = RouteSearchJob.Edge(-1, move.waypoint);
+            avoidUntil = Time.time + settings.replanAfter;
+            Recoveries++;
+        }
+        if (waiting || route.Length > 0) StopNavigation();
+        earliestRequest = nextPlan = 0;
+        ResetProgress();
+        motor.MoveLimit = move.escapeDistance;
+        motor.Movenment = move.direction;
+        state = State.Move;
+    }
 
     void Brake()
     {
@@ -92,7 +121,15 @@ public sealed partial class PathfinderAgent
         float2 direction = math.normalizesafe(next.position.xz - here.xz);
         if (motor.HasFooting && !inFlight)
         {
-            if (next.arrival == Passage.Jump)
+            if (decision.replanFragment && next.id == decision.waypoint)
+            {
+                Recover(next, false);
+                return;
+            }
+            bool yielding = decision.avoidFragment && next.id == decision.waypoint;
+            if (yielding)
+                direction = decision.direction;
+            else if (next.arrival == Passage.Jump)
             {
                 if (!motor.CanJump) { Brake(); return; }
                 // A landing can expose a new edge after this frame's snapshot.
@@ -116,6 +153,7 @@ public sealed partial class PathfinderAgent
             }
 
             if (!inFlight && !Progress(here, next, ref direction)) return;
+            if (yielding && math.lengthsq(direction) < .001f) { Brake(); return; }
         }
         float remaining = math.distance(here.xz, next.position.xz);
         if ((inFlight && Time.time < verticalUntil) || remaining < .06f) motor.Brake();

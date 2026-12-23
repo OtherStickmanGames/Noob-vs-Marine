@@ -1,3 +1,4 @@
+using System;
 using Unity.Collections;
 using UnityEngine;
 
@@ -13,6 +14,8 @@ public class Chunck : MonoBehaviour
     public Vector3Int key;
     public Mesh mesh;
     public bool hasSolid;
+    [NonSerialized] public bool hasGeometry;
+    [NonSerialized] public bool inDrawDistance = true;
 
     public int FlatIndex(int x, int y, int z)
     {
@@ -56,8 +59,33 @@ public class Chunck : MonoBehaviour
         return mesh;
     }
 
+    public void SetGeometryState(bool hasMeshGeometry)
+    {
+        hasGeometry = hasMeshGeometry;
+        ApplyRendererVisibility();
+    }
+
+    public void SetInDrawDistance(bool visible)
+    {
+        if (inDrawDistance == visible)
+            return;
+
+        inDrawDistance = visible;
+        ApplyRendererVisibility();
+    }
+
+    public void ApplyRendererVisibility()
+    {
+        bool shouldEnable = hasGeometry && inDrawDistance;
+        if (renderer != null && renderer.enabled != shouldEnable)
+            renderer.enabled = shouldEnable;
+    }
+
     public void ReleaseResources(bool immediate = false)
     {
+        hasGeometry = false;
+        inDrawDistance = true;
+
         if (blocks.IsCreated)
             blocks.Dispose();
 

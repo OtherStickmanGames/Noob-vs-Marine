@@ -1,3 +1,4 @@
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Legacy.Vehicles
@@ -6,6 +7,8 @@ namespace Legacy.Vehicles
     // tactical objective is not evidence that the hull is trapped.
     internal sealed class SkatEscape
     {
+        static readonly ProfilerMarker EscapeMarker = new("Skat.Fleet.EscapeSearch");
+
         const float Settle = 2f;
         const int Radius = 24, Side = 2 * Radius + 1;
         static readonly Vector3 Margin = new Vector3(Radius + 2, 0, Radius + 2);
@@ -54,6 +57,7 @@ namespace Legacy.Vehicles
                 revision = nav.Revision;
             }
             if (checkedTerrain) return true;
+            using var sample = EscapeMarker.Auto();
             if (remaining == 0)
             {
                 System.Array.Clear(seen, 0, seen.Length);

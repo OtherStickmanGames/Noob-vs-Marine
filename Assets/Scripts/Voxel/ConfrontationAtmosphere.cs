@@ -430,6 +430,9 @@ namespace Legacy.Voxel
         Vector4 previousJungleCenter;
         bool applied;
         MapTerrainStyle activeStyle;
+        bool hasPresetFog;
+        float baseFogStart;
+        float baseFogEnd;
 
         bool prevFog;
         FogMode prevFogMode;
@@ -553,6 +556,9 @@ namespace Legacy.Voxel
             }
             applied = true;
             activeStyle = style;
+            hasPresetFog = true;
+            baseFogStart = preset.fogStart;
+            baseFogEnd = preset.fogEnd;
 
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
@@ -619,10 +625,33 @@ namespace Legacy.Voxel
             lt.shadows = LightShadows.None;
         }
 
+        public void ApplyDrawDistance(float maxDrawDistance)
+        {
+            if (!applied || !hasPresetFog)
+                return;
+
+            if (maxDrawDistance <= 0f || float.IsPositiveInfinity(maxDrawDistance))
+            {
+                RenderSettings.fogStartDistance = baseFogStart;
+                RenderSettings.fogEndDistance = baseFogEnd;
+                return;
+            }
+
+            // Pull fog inward so distant terrain dissolves into horizon haze before chunk cutoff.
+            float targetEnd = Mathf.Min(baseFogEnd, Mathf.Max(24f, maxDrawDistance * 0.96f));
+            float ratio = baseFogEnd > 0.01f ? (baseFogStart / baseFogEnd) : 0.25f;
+            float targetStart = Mathf.Min(baseFogStart, targetEnd * ratio);
+
+            RenderSettings.fogStartDistance = targetStart;
+            RenderSettings.fogEndDistance = targetEnd;
+        }
+
         public void Restore()
         {
             if (!applied)
                 return;
+
+            hasPresetFog = false;
 
             if (activeStyle == MapTerrainStyle.Tomb)
                 Shader.SetGlobalVector(TombCenter, previousTombCenter);

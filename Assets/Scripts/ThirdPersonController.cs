@@ -183,8 +183,8 @@ namespace StarterAssets
             _hasAnimator = _animator != null;
 
 
-            JumpAndGravity();
             GroundedCheck();
+            JumpAndGravity();
             Move();
         }
 
@@ -210,7 +210,11 @@ namespace StarterAssets
             // set sphere position, with offset
             Vector3 spherePosition = new Vector3(transform.position.x, transform.position.y - GroundedOffset,
                 transform.position.z);
-            Grounded = Physics.CheckSphere(spherePosition, GroundedRadius, GroundLayers,
+            // A fragment touching the side of the probe must not grant an airborne jump.
+            int groundMask = GroundLayers.value;
+            if (_controller.isGrounded)
+                groundMask |= 1 << Legacy.Voxel.VoxelFragment.FragmentLayer;
+            Grounded = Physics.CheckSphere(spherePosition, GroundedRadius, groundMask,
                 QueryTriggerInteraction.Ignore);
 
             // update animator if using character

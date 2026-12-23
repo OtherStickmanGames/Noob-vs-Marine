@@ -69,6 +69,7 @@ public sealed class AIOptimizator : MonoBehaviour
             field = planner.Navigator.field, actors = actors.AsArray(),
             inputs = inputs.AsArray(), routes = routes.AsArray(), output = output.AsArray()
         }.RunBatch();
+        planner.ExecuteFragmentAvoidance(inputs.AsArray(), output.AsArray());
 
         for (int i = aiAgents.Count - 1; i >= 0; i--)
         {

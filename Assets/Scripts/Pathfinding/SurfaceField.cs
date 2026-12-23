@@ -8,6 +8,7 @@ using Unity.Mathematics;
 public struct SurfaceField
 {
     public NativeArray<ulong> solid;
+    public NativeArray<FragmentColumn> fragments;
     public NativeArray<ulong> floors;
     public int width, depth, columns, rows, step;
     public bool adaptive;
@@ -25,7 +26,18 @@ public struct SurfaceField
     public ulong Blocks(int x, int z)
     {
         int bx = x + 1;
-        return (uint)bx >= width || (uint)z >= depth ? ulong.MaxValue : solid[z * width + bx];
+        if ((uint)bx >= width || (uint)z >= depth) return ulong.MaxValue;
+        int index = z * width + bx;
+        return solid[index] | fragments[index].solid;
+    }
+
+    // A steep face or a corner touching the column can obstruct without supporting feet.
+    ulong Supports(int x, int z)
+    {
+        int bx = x + 1;
+        if ((uint)bx >= width || (uint)z >= depth) return 0;
+        int index = z * width + bx;
+        return solid[index] | fragments[index].support;
     }
 
     public static ulong Range(int from, int to)
@@ -51,7 +63,7 @@ public struct SurfaceField
             if (flat) return 0;
         }
         ulong body = center | Blocks(p.x - 1, p.y) | Blocks(p.x, p.y - 1) | Blocks(p.x - 1, p.y - 1);
-        return (center << 1) & ~(body | (body >> 1));
+        return (Supports(p.x, p.y) << 1) & ~(body | (body >> 1));
     }
 
     bool Occluded(int3 p) =>
@@ -97,7 +109,7 @@ public struct SurfaceField
     public bool Supported(float3 p)
     {
         int y = (int)math.round(p.y) - 1;
-        return (uint)y < 63 && (Blocks((int)math.floor(p.x), (int)math.floor(p.z)) & (1UL << y)) != 0;
+        return (uint)y < 63 && (Supports((int)math.floor(p.x), (int)math.floor(p.z)) & (1UL << y)) != 0;
     }
 
     // The actual controller can be grounded at a seam with the supporting block
@@ -115,7 +127,7 @@ public struct SurfaceField
         for (int z = lo.y; z <= hi.y; z++)
             for (int x = lo.x; x <= hi.x; x++)
             {
-                if (x < 0 || x >= width - 1 || z < 0 || z >= depth || (Blocks(x, z) & (1UL << y)) == 0) continue;
+                if (x < 0 || x >= width - 1 || z < 0 || z >= depth || (Supports(x, z) & (1UL << y)) == 0) continue;
                 float2 d = math.max(math.abs(p.xz - new float2(x + .5f, z + .5f)) - .5f, 0);
                 if (math.lengthsq(d) < tolerance * tolerance) return true;
             }
@@ -279,6 +291,7 @@ public struct PackNavigationChunk : IJob
 public struct SampleSurfacesJob : IJobParallelFor
 {
     [ReadOnly] public NativeArray<ulong> solid;
+    [ReadOnly] public NativeArray<FragmentColumn> fragments;
     [WriteOnly] public NativeArray<ulong> output;
     public int first, width, depth, columns, step;
     public bool adaptive;
@@ -287,7 +300,7 @@ public struct SampleSurfacesJob : IJobParallelFor
     {
         var input = new SurfaceField
         {
-            solid = solid, width = width, depth = depth,
+            solid = solid, fragments = fragments, width = width, depth = depth,
             columns = columns, step = step, adaptive = adaptive
         };
         output[i] = input.Sample(first + i);

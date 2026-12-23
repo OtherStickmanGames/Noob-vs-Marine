@@ -1,4 +1,5 @@
 using Unity.Collections;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Legacy.Vehicles
@@ -8,6 +9,12 @@ namespace Legacy.Vehicles
     // an in-progress search in Pathfinder.Single.Navigator.
     internal sealed class SkatWalk
     {
+        static readonly ProfilerMarker BuildWindowMarker = new("Skat.Walk.BuildWindow");
+        static readonly ProfilerMarker ApproachMarker = new("Skat.Walk.Approach");
+        static readonly ProfilerMarker AdvanceMarker = new("Skat.Walk.Advance");
+        static readonly ProfilerMarker ValidateMarker = new("Skat.Walk.Validate");
+        static readonly ProfilerMarker SampleFloorsMarker = new("Skat.Walk.SampleFloors");
+
         SurfaceNavigator search;
         Vector3 offset, door;
         NavBody body;
@@ -36,6 +43,7 @@ namespace Legacy.Vehicles
             goal.y = Mathf.Round(door.y);
             if (!SkatCompanion.ClearApproach(actor, motor, door, goal)) return false;
 
+            using var sample = BuildWindowMarker.Auto();
             var field = world.field;
             const int margin = 18;
             int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(feet.x, goal.x)) - margin);
@@ -47,7 +55,11 @@ namespace Legacy.Vehicles
             search = new SurfaceNavigator(width, depth, 2, false);
             var solid = search.field.solid;
             for (int row = 0; row < depth; row++)
+            {
                 NativeArray<ulong>.Copy(field.solid, (row + z0) * field.width + x0, solid, row * width, width);
+                NativeArray<FragmentColumn>.Copy(field.fragments, (row + z0) * field.width + x0,
+                    search.field.fragments, row * width, width);
+            }
 
             // A driver heading for a remote depot may walk past the vehicle
             // parked at base. Include stationary hulls in the private snapshot.
@@ -70,7 +82,8 @@ namespace Legacy.Vehicles
                         solid[z * width + x] |= mask;
                 }
             }
-            search.Sample(0, search.field.floors.Length);
+            using (SampleFloorsMarker.Auto())
+                search.Sample(0, search.field.floors.Length);
             var costs = Pathfinder.Single.Settings.Costs((int)RouteStyle.Direct);
             costs.jump = Mathf.Max(18f, costs.jump);
             search.Begin(new RouteQuery
@@ -97,6 +110,7 @@ namespace Legacy.Vehicles
             motor.Jump = false;
             var planner = Pathfinder.Single;
             if (!planner || !planner.Ready || (!motor.HasFooting && !crossing)) return RouteState.Unreachable;
+            using var sample = ApproachMarker.Auto();
             var world = planner.Navigator;
             var controller = actor.characterController;
             body = PathfinderAgent.BodyFor(controller, motor);
@@ -107,6 +121,7 @@ namespace Legacy.Vehicles
             if (search.State != RouteState.Found)
             {
                 motor.Brake();
+                using var advance = AdvanceMarker.Auto();
                 var state = search.Advance(40);
                 if (state == RouteState.Unreachable) return Retry(motor, true);
                 if (state != RouteState.Found) return RouteState.Running;
@@ -137,6 +152,7 @@ namespace Legacy.Vehicles
             }
             if (!crossing && world.Revision != revision)
             {
+                using var validate = ValidateMarker.Auto();
                 if (world.Validate(route.AsArray(), feet, body, revision, true, false).length == 0)
                     return Retry(motor);
                 revision = world.Revision;
