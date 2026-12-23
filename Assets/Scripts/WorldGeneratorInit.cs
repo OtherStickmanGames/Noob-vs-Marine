@@ -114,7 +114,23 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
 
     private void LateUpdate()
     {
-        chunkDrawDistance?.UpdateVisibility(Time.unscaledDeltaTime, GetActiveCamera());
+        var view = GetActiveCamera();
+        chunkDrawDistance?.UpdateVisibility(Time.unscaledDeltaTime, view);
+        if (view && worldReady && (Time.frameCount & 3) == 0)
+        {
+            var shadows = new DebrisShadows(view);
+            GrenadeDebris?.UpdateShadows(shadows);
+            var fragments = structuralIntegrity?.ActiveFragments;
+            if (fragments != null)
+            {
+                for (int i = 0; i < fragments.Count; i++)
+                {
+                    var fragment = fragments[i];
+                    if (fragment.IsActiveFragment && fragment.meshRenderer)
+                        shadows.Apply(fragment.meshRenderer, math.cmax(fragment.Dimensions));
+                }
+            }
+        }
         // Rebuild broken foliage chunks and advance leaf shreds in the same frame as ShotFeedback.
         foliageLayer?.Tick(Time.deltaTime);
     }

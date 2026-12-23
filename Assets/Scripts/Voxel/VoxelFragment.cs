@@ -730,6 +730,7 @@ namespace Legacy.Voxel
 
         internal void ResetForPool()
         {
+            if (meshRenderer) meshRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
             isActive = false;
             landed = false;
             cutBlock = contactMaterial = 0;

@@ -27,7 +27,8 @@ Shader "Legacy/Cold Haze"
             {
                 float4 position : SV_POSITION;
                 half4 tint : COLOR;
-                half3 uvSeed : TEXCOORD0;
+                half2 p : TEXCOORD0;
+                float3 phase : TEXCOORD1;
             };
 
             Varyings Vert(Attributes input)
@@ -42,23 +43,27 @@ Shader "Legacy/Cold Haze"
                 output.tint = half4(input.color.rgb, input.color.a * distFade);
 
                 // Continuous spatial phase varies smoothly across mist puffs without sudden floor-grid steps.
-                half seed = half(dot(world, float3(0.11, 0.17, 0.13)));
-                output.uvSeed = half3(input.uv * 2.0h - 1.0h, seed);
+                float t = _Time.y * 0.24 + dot(world, float3(0.11, 0.17, 0.13));
+                float2 p = input.uv * 2.0 - 1.0;
+                output.p = p;
+                // These three phases are affine across the billboard. Interpolate
+                // them before applying the nonlinear wave functions per pixel.
+                output.phase = float3(p.x * 2.8 + t, p.y * 2.4 - t * 0.75,
+                                      (p.x - p.y) * 4.0 + t * 1.15);
                 return output;
             }
 
             half4 Frag(Varyings input) : SV_Target
             {
-                half2 p = input.uvSeed.xy;
-                half r2 = dot(p, p);
+                half r2 = dot(input.p, input.p);
+                if (r2 >= 1.0h || input.tint.a <= 0.0h) return 0;
                 half smooth = saturate(1.0h - r2);
                 half radial = smooth * smooth * (3.0h - 2.0h * smooth);
 
                 // Soft multi-lobe vapor silhouette breaks circular billboard edges into natural mist wisps.
-                half t = half(_Time.y) * 0.24h + input.uvSeed.z;
                 half wisp = 0.72h
-                    + 0.18h * sin(p.x * 2.8h + t) * cos(p.y * 2.4h - t * 0.75h)
-                    + 0.10h * sin((p.x - p.y) * 4.0h + t * 1.15h);
+                    + 0.18h * sin(input.phase.x) * cos(input.phase.y)
+                    + 0.10h * sin(input.phase.z);
 
                 half alpha = input.tint.a * radial * saturate(wisp);
                 return half4(input.tint.rgb, alpha);

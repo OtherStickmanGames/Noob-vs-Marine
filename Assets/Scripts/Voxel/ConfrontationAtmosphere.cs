@@ -464,6 +464,17 @@ namespace Legacy.Voxel
         GameObject volumeObject;
         Volume volume;
         VolumeProfile runtimeProfile;
+        struct ParticleGroup
+        {
+            public ParticleSystemRenderer renderer;
+            public Bounds bounds;
+            public float range;
+        }
+        ParticleGroup[] groups;
+
+        internal float FogShadowLimit => applied && hasPresetFog && RenderSettings.fog &&
+            RenderSettings.fogMode == FogMode.Linear && RenderSettings.fogEndDistance > 0
+                ? RenderSettings.fogEndDistance : float.PositiveInfinity;
 
         public void ApplyForStyle(Transform parent, MapTerrainStyle style)
         {
@@ -597,6 +608,51 @@ namespace Legacy.Voxel
             {
                 JungleShrineEffects.Create(volumeObject.transform, out jungleHazeMaterial, out jungleMotesMaterial);
             }
+
+            if (coldHazeMaterial || coldMotesMaterial || jungleHazeMaterial || jungleMotesMaterial || tombMotes)
+                CacheParticleGroups();
+        }
+
+        void CacheParticleGroups()
+        {
+            // Only the fixed box emitters under the biome volume. Snow follows
+            // the camera in its vertex shader and must never be culled this way.
+            var systems = volumeObject.GetComponentsInChildren<ParticleSystem>();
+            groups = new ParticleGroup[systems.Length];
+            for (int i = 0; i < systems.Length; i++)
+            {
+                var ps = systems[i];
+                var renderer = ps.GetComponent<ParticleSystemRenderer>();
+                var material = renderer.sharedMaterial;
+                // Match the ends of the fades in ColdHaze and TombMotes.
+                bool haze = material == coldHazeMaterial || material == jungleHazeMaterial;
+                var size = ps.shape.scale;
+                var t = ps.transform;
+                // Include the tilted dust shaft, full vertical travel, noise
+                // and billboard corners even when the system is paused.
+                var bounds = new Bounds(t.position, Vector3.zero);
+                for (int j = 0; j < 8; j++)
+                    bounds.Encapsulate(t.TransformPoint(.5f * new Vector3(
+                        (j & 1) == 0 ? size.x : -size.x, (j & 2) == 0 ? size.y : -size.y,
+                        (j & 4) == 0 ? size.z : -size.z)));
+                float drift = Mathf.Abs(ps.velocityOverLifetime.y.constant) * ps.main.startLifetime.constantMax;
+                bounds.Expand(2f * (drift + ps.main.startSize.constantMax + 4f));
+                groups[i] = new ParticleGroup { renderer = renderer, bounds = bounds, range = haze ? 210f : 96f };
+            }
+        }
+
+        internal void UpdateParticleVisibility(Vector3 camera)
+        {
+            if (groups == null) return;
+            foreach (var group in groups)
+            {
+                // Keep both thresholds beyond full fade. Pause culling preserves
+                // prewarmed particles, so returning to a group needs no restart.
+                bool visible = group.renderer.enabled;
+                float range = group.range + (visible ? 6f : 2f);
+                bool show = group.bounds.SqrDistance(camera) <= range * range;
+                if (show != visible) group.renderer.enabled = show;
+            }
         }
 
         static void CreateColdGlacierCaveLights(Transform root)
@@ -652,6 +708,7 @@ namespace Legacy.Voxel
                 return;
 
             hasPresetFog = false;
+            groups = null;
 
             if (activeStyle == MapTerrainStyle.Tomb)
                 Shader.SetGlobalVector(TombCenter, previousTombCenter);

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Legacy.Voxel;
 using UnityEngine;
 
 // One pool per generated world. Free slots precede live blocks in spawn order.
@@ -11,12 +12,14 @@ internal sealed class GrenadeDebrisPool
     sealed class Piece
     {
         public readonly MeshFilter mesh;
+        public readonly MeshRenderer renderer;
         public readonly Rigidbody body;
         public byte blockId;
 
         public Piece(GameObject obj, Material material)
         {
-            obj.AddComponent<MeshRenderer>().sharedMaterial = material;
+            renderer = obj.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = material;
             mesh = obj.AddComponent<MeshFilter>();
             body = obj.AddComponent<Rigidbody>();
             obj.AddComponent<BoxCollider>().size = Vector3.one;
@@ -64,11 +67,23 @@ internal sealed class GrenadeDebrisPool
         if (obj.activeSelf) obj.SetActive(false);
         piece.blockId = blockId;
         piece.mesh.sharedMesh = generator.GetSharedCenteredMesh(blockId);
+        piece.renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
         obj.transform.SetPositionAndRotation(origin + direction, Quaternion.LookRotation(direction));
         obj.SetActive(true);
         piece.body.linearVelocity = Vector3.zero;
         piece.body.angularVelocity = Vector3.zero;
         piece.body.AddForce(direction * impulse, ForceMode.Impulse);
+    }
+
+    public void UpdateShadows(in DebrisShadows shadows)
+    {
+        // The active suffix ends at the first free slot when walking backwards.
+        for (var node = order.Last; node != null; node = node.Previous)
+        {
+            var piece = node.Value;
+            if (!piece.body.gameObject.activeSelf) break;
+            shadows.Apply(piece.renderer, 1f);
+        }
     }
 
     public bool TryReturn(GameObject obj, out byte blockId)

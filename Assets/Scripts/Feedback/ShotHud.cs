@@ -17,6 +17,7 @@ public sealed class ShotHud : MonoBehaviour
     AudioClip hit, finish;
     float fired = -1, confirmed = -1;
     bool eliminated;
+    AimBlur blur;
 
     void Awake()
     {
@@ -35,6 +36,7 @@ public sealed class ShotHud : MonoBehaviour
             line.transform.localRotation = Quaternion.Euler(0, 0, 45 + i * 90);
             marker[i].enabled = false;
         }
+        if (arms[0] is TranslucentImage arm) blur = new AimBlur(arm);
         audioSource = gameObject.AddComponent<AudioSource>();
         audioSource.spatialBlend = 0;
         audioSource.priority = 25;
@@ -119,8 +121,11 @@ public sealed class ShotHud : MonoBehaviour
         }
     }
 
+    void OnDisable() => blur?.Restore();
+
     void Update()
     {
+        blur?.Update();
         float kick = Mathf.Clamp01(1 - (Time.time - fired) / .16f);
         float fade = Mathf.Clamp01(1 - (Time.time - confirmed) / (eliminated ? .31f : .18f));
         Color color = eliminated ? new Color(1,.19f,.12f) : Color.white;
@@ -138,6 +143,7 @@ public sealed class ShotHud : MonoBehaviour
 
     void OnDestroy()
     {
+        blur?.Dispose();
         Destroy(hit);
         Destroy(finish);
     }

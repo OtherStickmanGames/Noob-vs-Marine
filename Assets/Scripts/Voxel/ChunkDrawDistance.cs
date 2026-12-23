@@ -308,7 +308,9 @@ namespace Legacy.Voxel
             if (activeCamera == null)
                 return;
 
-            UpdateVisibilityForPosition(activeCamera.transform.position);
+            var position = activeCamera.transform.position;
+            atmosphere?.UpdateParticleVisibility(position);
+            UpdateVisibilityForPosition(position);
         }
 
         public void UpdateVisibilityForPosition(Vector3 camPos)
@@ -417,7 +419,7 @@ namespace Legacy.Voxel
                 ApplyAtmosphereDistance();
             if (foliageChanged)
                 ApplyFoliageDistance();
-            if (shadowChanged)
+            if (shadowChanged || chunkChanged)
                 ApplyShadowDistance();
         }
 
@@ -538,6 +540,8 @@ namespace Legacy.Voxel
             float target = float.IsPositiveInfinity(currentShadowDistance)
                 ? savedShadowDistance
                 : Mathf.Min(savedShadowDistance, currentShadowDistance);
+            if (atmosphere != null)
+                target = Mathf.Min(target, atmosphere.FogShadowLimit);
 
             if (!Mathf.Approximately(asset.shadowDistance, target))
                 asset.shadowDistance = target;
