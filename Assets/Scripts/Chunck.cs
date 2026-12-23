@@ -16,6 +16,8 @@ public class Chunck : MonoBehaviour
     public bool hasSolid;
     [NonSerialized] public bool hasGeometry;
     [NonSerialized] public bool inDrawDistance = true;
+    bool removed;
+    Vector3Int minRemoved, maxRemoved;
 
     public int FlatIndex(int x, int y, int z)
     {
@@ -42,8 +44,26 @@ public class Chunck : MonoBehaviour
         blocks[idx] = id;
         if (id != 0)
             hasSolid = true;
+        else
+        {
+            var cell = new Vector3Int(x, y, z);
+            minRemoved = removed ? Vector3Int.Min(minRemoved, cell) : cell;
+            maxRemoved = removed ? Vector3Int.Max(maxRemoved, cell) : cell;
+            removed = true;
+        }
 
         return true;
+    }
+
+    internal void WakeUnsupported()
+    {
+        if (!removed) return;
+        removed = false;
+        // X is stored one voxel to the right. Include contact offsets just
+        // outside the edited cells, after the replacement mesh is installed.
+        var center = pos + (Vector3)(minRemoved + maxRemoved) * .5f + new Vector3(-.5f, .5f, .5f);
+        var extents = (Vector3)(maxRemoved - minRemoved) * .5f + Vector3.one * .63f;
+        PhysicsDetail.WakeOverlapping(center, extents);
     }
 
     public Mesh GetOrCreateMesh()

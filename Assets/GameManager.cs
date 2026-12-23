@@ -9,6 +9,7 @@ public class GameManager : MonoBehaviour
     [SerializeField] SpawnTypes spawnTypes;
     [SerializeField] Character aiCharacterPrefab;
     [SerializeField] Character aiNoobPrefab;
+    internal ParticleSystem DissolvePrefab => aiNoobPrefab ? aiNoobPrefab.DissolvePrefab : null;
     [SerializeField] Transform spawnPointOne;
     [SerializeField] Transform spawnPointTwo;
     [SerializeField] Transform teamOneBotsParent;

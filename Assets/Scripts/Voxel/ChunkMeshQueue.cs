@@ -259,6 +259,7 @@ namespace Legacy.Voxel
                 chunk.collider.sharedMesh = null;
                 if (hasGeometry && builtMesh != null)
                     chunk.collider.sharedMesh = builtMesh;
+                chunk.WakeUnsupported();
             }
         }
     }

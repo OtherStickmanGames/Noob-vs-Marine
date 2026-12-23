@@ -28,6 +28,10 @@ public class Pool : MonoBehaviour
         soundsPool = new ObjectPool<AudioSource>(soundPrefab, 30, transform);
         Contacts = new CombatParticles(hitStoneEffectPrefab, transform);
         explossionEffectsPool = new ObjectPool<ParticleSystem>(explosionPrefab, 15, transform);
+#if UNITY_WEBGL || UNITY_EDITOR
+        var game = GameManager.Single;
+        if (game) CombatShaderWarmup.Begin(game.MainCamera, explosionPrefab, hitStoneEffectPrefab, game.DissolvePrefab);
+#endif
     }
 
     static ObjectPool<Projectile> shots;

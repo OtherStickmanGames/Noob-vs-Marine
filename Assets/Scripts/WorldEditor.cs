@@ -3,6 +3,14 @@ using UnityEngine;
 
 public class WorldEditor : MonoBehaviour
 {
+    public static void GroundImpact(Vector3 pos, int radius, List<DestructedBlockData> destroyedBlocks)
+    {
+        var world = WorldGeneratorInit.Inst;
+        if (!world) return;
+        world.DestroySphere(pos, radius, destroyedBlocks, groundContact: true);
+        if (radius > 0) Legacy.Vehicles.SkatFleet.AreaDamage(pos, Mathf.Min(1.9f, radius * .38f));
+    }
+
     public static void Explosion(Vector3 pos, int radius, List<DestructedBlockData> destroyedBlocks)
     {
         if (WorldGeneratorInit.Inst == null)

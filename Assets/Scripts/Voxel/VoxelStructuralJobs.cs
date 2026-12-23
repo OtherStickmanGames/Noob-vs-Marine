@@ -1048,37 +1048,68 @@ namespace Legacy.Voxel
 
             int strideX = dims.y * dims.z;
             int total = dims.x * strideX;
+            var strides = new int3(strideX, 1, dims.y);
+            bool exact = Pack(dims, strides, total, maxColliders, outBoxes);
+            // Small loose pieces often need fewer exact boxes if we grow runs
+            // along a different axis. Never fill air gaps used by shots or paths.
+            if (total <= 128 && (!exact || outBoxes.Length > 2))
+            {
+                var candidate = new NativeList<FragmentBoxDesc>(math.min(total, maxColliders), Allocator.Temp);
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    int limit = exact ? outBoxes.Length - 1 : maxColliders;
+                    candidate.Clear();
+                    if (!Pack(pass == 0 ? dims.yzx : dims.zxy, pass == 0 ? strides.yzx : strides.zxy,
+                              total, limit, candidate)) continue;
+                    outBoxes.Clear();
+                    for (int i = 0; i < candidate.Length; i++)
+                    {
+                        var box = candidate[i];
+                        box.min = pass == 0 ? box.min.zxy : box.min.yzx;
+                        box.size = pass == 0 ? box.size.zxy : box.size.yzx;
+                        outBoxes.Add(box);
+                    }
+                    exact = true;
+                    if (outBoxes.Length <= 2) break;
+                }
+                candidate.Dispose();
+            }
+            if (!exact) BuildCoarsePartitionBoxes(strideX);
+        }
+
+        bool Pack(int3 extent, int3 stride, int total, int limit, NativeList<FragmentBoxDesc> boxes)
+        {
             var consumed = new NativeArray<byte>(total, Allocator.Temp);
             bool overflow = false;
 
-            for (int x = 0; x < dims.x && !overflow; x++)
+            for (int x = 0; x < extent.x && !overflow; x++)
             {
-                int xOff = x * strideX;
-                for (int z = 0; z < dims.z && !overflow; z++)
+                int xOff = x * stride.x;
+                for (int z = 0; z < extent.z && !overflow; z++)
                 {
-                    int xzOff = xOff + (z * dims.y);
-                    for (int y = 0; y < dims.y; y++)
+                    int xzOff = xOff + (z * stride.z);
+                    for (int y = 0; y < extent.y; y++)
                     {
-                        int idx = xzOff + y;
+                        int idx = xzOff + y * stride.y;
                         if (consumed[idx] != 0 || blocks[idx] == 0)
                             continue;
 
                         int sx = 1;
-                        while (x + sx < dims.x)
+                        while (x + sx < extent.x)
                         {
-                            int nIdx = ((x + sx) * strideX) + (z * dims.y) + y;
+                            int nIdx = ((x + sx) * stride.x) + (z * stride.z) + y * stride.y;
                             if (consumed[nIdx] != 0 || blocks[nIdx] == 0)
                                 break;
                             sx++;
                         }
 
                         int sz = 1;
-                        while (z + sz < dims.z)
+                        while (z + sz < extent.z)
                         {
                             bool ok = true;
                             for (int dx = 0; dx < sx; dx++)
                             {
-                                int nIdx = ((x + dx) * strideX) + ((z + sz) * dims.y) + y;
+                                int nIdx = ((x + dx) * stride.x) + ((z + sz) * stride.z) + y * stride.y;
                                 if (consumed[nIdx] != 0 || blocks[nIdx] == 0)
                                 {
                                     ok = false;
@@ -1091,15 +1122,15 @@ namespace Legacy.Voxel
                         }
 
                         int sy = 1;
-                        while (y + sy < dims.y)
+                        while (y + sy < extent.y)
                         {
                             bool ok = true;
                             for (int dx = 0; dx < sx && ok; dx++)
                             {
-                                int dxOff = (x + dx) * strideX;
+                                int dxOff = (x + dx) * stride.x;
                                 for (int dz = 0; dz < sz; dz++)
                                 {
-                                    int nIdx = dxOff + ((z + dz) * dims.y) + (y + sy);
+                                    int nIdx = dxOff + ((z + dz) * stride.z) + (y + sy) * stride.y;
                                     if (consumed[nIdx] != 0 || blocks[nIdx] == 0)
                                     {
                                         ok = false;
@@ -1112,7 +1143,7 @@ namespace Legacy.Voxel
                             sy++;
                         }
 
-                        if (outBoxes.Length >= maxColliders)
+                        if (boxes.Length >= limit)
                         {
                             overflow = true;
                             break;
@@ -1120,16 +1151,16 @@ namespace Legacy.Voxel
 
                         for (int dx = 0; dx < sx; dx++)
                         {
-                            int dxOff = (x + dx) * strideX;
+                            int dxOff = (x + dx) * stride.x;
                             for (int dz = 0; dz < sz; dz++)
                             {
-                                int dxzOff = dxOff + ((z + dz) * dims.y);
+                                int dxzOff = dxOff + ((z + dz) * stride.z);
                                 for (int dy = 0; dy < sy; dy++)
-                                    consumed[dxzOff + y + dy] = 1;
+                                    consumed[dxzOff + (y + dy) * stride.y] = 1;
                             }
                         }
 
-                        outBoxes.Add(new FragmentBoxDesc
+                        boxes.Add(new FragmentBoxDesc
                         {
                             min = new int3(x, y, z),
                             size = new int3(sx, sy, sz)
@@ -1139,9 +1170,7 @@ namespace Legacy.Voxel
             }
 
             consumed.Dispose();
-
-            if (overflow)
-                BuildCoarsePartitionBoxes(strideX);
+            return !overflow;
         }
 
         void BuildCoarsePartitionBoxes(int strideX)

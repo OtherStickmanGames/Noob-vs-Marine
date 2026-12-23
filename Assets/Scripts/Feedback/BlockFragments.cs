@@ -1,4 +1,7 @@
 using System.Collections.Generic;
+using Unity.Burst;
+using Unity.Collections;
+using Unity.Jobs;
 using UnityEngine;
 
 // Independent of the quality-dependent spark and smoke budget.
@@ -10,6 +13,7 @@ internal sealed class BlockFragments
         public Vector3 proportions;
         public float gravity, drag, spinRate, angle, simulated;
         public bool landed;
+        public int floor;
         public Vector3 faceNormal, faceU;
         public Vector2 quadrant;
         public bool flipV;
@@ -17,7 +21,7 @@ internal sealed class BlockFragments
         public float radius, birth, lifetime;
     }
 
-    readonly List<Fragment> active = new List<Fragment>(256);
+    NativeList<Fragment> active = new(256, Allocator.Persistent);
     readonly System.Random random = new System.Random(1741);
     readonly Mesh mesh = new Mesh { name = "Block fragments" };
     readonly List<Vector3> vertices = new List<Vector3>(3072);
@@ -25,10 +29,14 @@ internal sealed class BlockFragments
     readonly List<Vector2> uvs = new List<Vector2>(3072);
     readonly List<Vector2> tiles = new List<Vector2>(3072);
     readonly List<int> indices = new List<int>(4608);
-    public int Count => active.Count;
+    public int Count => active.Length;
 
     public BlockFragments() => mesh.MarkDynamic();
-    public void Dispose() => Object.Destroy(mesh);
+    public void Dispose()
+    {
+        if (active.IsCreated) active.Dispose();
+        Object.Destroy(mesh);
+    }
 
     float Range(float min, float max) => Mathf.Lerp(min, max, (float)random.NextDouble());
 
@@ -177,7 +185,23 @@ internal sealed class BlockFragments
         return chunk.GetBlock((int)local.x, (int)local.y, (int)local.z) != 0;
     }
 
-    static void Advance(ref Fragment f, float age, WorldGeneratorInit world)
+    [BurstCompile]
+    struct Flight : IJobParallelFor
+    {
+        public float now;
+        public NativeArray<Fragment> items;
+        public void Execute(int index)
+        {
+            var f = items[index];
+            float age = now - f.birth;
+            if (age < f.lifetime) f.floor = Advance(ref f, age);
+            items[index] = f;
+        }
+    }
+
+    // Stop at the first possible crossing. Only the sparse voxel lookup needs
+    // the managed world. Resume any remaining substeps after resolving it.
+    static int Advance(ref Fragment f, float age)
     {
         // Bound the distance between floor checks even on slow frames.
         float gravity = f.gravity;
@@ -208,9 +232,21 @@ internal sealed class BlockFragments
             }
             f.angle += f.spinRate * dt;
             int top = Mathf.FloorToInt(f.position.y - f.radius + .0001f);
-            if (next.y < f.position.y && next.y - f.radius < top && HasFloor(world, next, top))
+            bool crossing = next.y < f.position.y && next.y - f.radius < top;
+            f.position = next;
+            f.simulated = nextTime;
+            if (crossing) return top;
+        }
+        return int.MinValue;
+    }
+
+    static void ResolveFloor(ref Fragment f, float age, WorldGeneratorInit world)
+    {
+        while (f.floor != int.MinValue)
+        {
+            if (HasFloor(world, f.position, f.floor))
             {
-                next.y = top + f.radius;
+                f.position.y = f.floor + f.radius;
                 if (!f.landed)
                 {
                     // One low skip, then lose the remaining energy sliding on the surface.
@@ -219,7 +255,7 @@ internal sealed class BlockFragments
                     f.velocity *= .46f;
                     f.velocity.y = Mathf.Min(1.9f, -f.velocity.y * .48f);
                     f.spinRate *= -.36f;
-                    f.lifetime = Mathf.Min(f.lifetime, Mathf.Max(nextTime + .18f, .4f));
+                    f.lifetime = Mathf.Min(f.lifetime, Mathf.Max(f.simulated + .18f, .4f));
                 }
                 else
                 {
@@ -228,33 +264,39 @@ internal sealed class BlockFragments
                     f.spinRate = 0;
                 }
             }
-            f.position = next;
-            f.simulated = nextTime;
+            f.floor = Advance(ref f, age);
         }
     }
 
     public void Draw(Camera camera, Vector3 eye, Vector3 forward)
     {
-        if (active.Count == 0) return;
+        if (active.Length == 0) return;
+        float now = Time.time;
+        var flight = new Flight { now = now, items = active.AsArray() };
+        JobHandle handle = default;
+        if (active.Length >= 64) handle = flight.Schedule(active.Length, 32);
+        else flight.Run(active.Length);
         vertices.Clear();
         normals.Clear();
         uvs.Clear();
         tiles.Clear();
         indices.Clear();
-        float now = Time.time;
         var world = WorldGeneratorInit.Inst;
-        for (int i = active.Count - 1; i >= 0; i--)
+        handle.Complete();
+        for (int i = active.Length - 1; i >= 0; i--)
         {
             Fragment f = active[i];
             float age = now - f.birth;
             if (age >= f.lifetime)
             {
-                active[i] = active[active.Count - 1];
-                active.RemoveAt(active.Count - 1);
+                active.RemoveAtSwapBack(i);
                 continue;
             }
-            Advance(ref f, age, world);
-            active[i] = f;
+            if (f.floor != int.MinValue)
+            {
+                ResolveFloor(ref f, age, world);
+                active[i] = f;
+            }
             Vector3 p = f.position;
             Vector3 toEye = eye - p;
             if (Vector3.Dot(toEye, forward) >= 0) continue;

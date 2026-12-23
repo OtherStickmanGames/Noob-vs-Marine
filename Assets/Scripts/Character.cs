@@ -18,6 +18,7 @@ public class Character : MonoBehaviour
     public Team team;
     public Projectile projectilePrefab;
     [SerializeField] ParticleSystem simpleDisolveEffectPrefab;
+    internal ParticleSystem DissolvePrefab => simpleDisolveEffectPrefab;
     public Grenka grenkaPrefab;
     [SerializeField] Rig[] rigs;
     [SerializeField] Rig grenkaRig;
@@ -26,6 +27,18 @@ public class Character : MonoBehaviour
     public Transform RightHandBone;
     public int offsetGrenkaAngle = -15;
     public Rigidbody[] bodyparts;
+    internal RagdollLod reduced;
+    internal float lastLaunch;
+    internal bool allowReduced;
+
+    internal void RestoreRagdoll()
+    {
+        if (reduced == null) return;
+        var world = WorldGeneratorInit.Inst;
+        if (world && world.Detail != null) world.Detail.Release(reduced);
+        else reduced.Dispose();
+        reduced = null;
+    }
     public bool disableBoneRender;
 
     [Header("SHOOTING SETTINGS")]
@@ -207,6 +220,7 @@ public class Character : MonoBehaviour
 
     private void LateUpdate()
     {
+        reduced?.SyncPose();
         IntervalingCheckStun();
     }
 
@@ -461,6 +475,13 @@ public class Character : MonoBehaviour
 
     public void EnableDisableRagdoll(bool value)
     {
+        RestoreRagdoll();
+        if (value)
+        {
+            lastLaunch = Time.time;
+            var world = WorldGeneratorInit.Inst;
+            if (world) world.Detail?.Track(this);
+        }
 
         if (animator)
             animator.enabled = !value;
@@ -486,6 +507,7 @@ public class Character : MonoBehaviour
 
     public void WakeUp()
     {
+        RestoreRagdoll();
         var pelvis = Array.Find(bodyparts, part => part.CompareTag("Pelvis"));
         var pelvisPosition = pelvis.position;
         var landingPosition = pelvisPosition;
@@ -506,6 +528,7 @@ public class Character : MonoBehaviour
 
     float TotalRigidbodysVelocity()
     {
+        if (reduced != null) return reduced.Motion();
         float vel = 0;
         foreach (var body in bodyparts)
         {
@@ -570,6 +593,7 @@ public class Character : MonoBehaviour
 
             yield return new WaitForSeconds(1.38f);
 
+            RestoreRagdoll();
             Destroy(gameObject);
 
             //if (TotalRigidbodysVelocity() < stunVelocityThresold)
@@ -581,6 +605,7 @@ public class Character : MonoBehaviour
 
     void InitRigidbodyesCallbacks()
     {
+        allowReduced = !TryGetComponent<Player>(out _) && RagdollLod.Supports(bodyparts);
         foreach (var body in bodyparts)
         {
             var component = body.gameObject.AddComponent<RigidbodyCollisionCallback>();
@@ -590,7 +615,7 @@ public class Character : MonoBehaviour
 
     float collisionTimer = 3f;
     int countDestructions = 0;
-    private void BodyPart_Collisioned(Collision collision)
+    internal void BodyPart_Collisioned(Collision collision)
     {
         if (countDestructions >= 5 || collision.contactCount == 0) return;
         float magnitude = collision.relativeVelocity.magnitude;
@@ -600,7 +625,7 @@ public class Character : MonoBehaviour
         int radius = (int)Mathf.Clamp(magnitude / 10, 0, 30);
         using (ListPool<DestructedBlockData>.Get(out var destroyedBlocks))
         {
-            WorldEditor.Explosion(contact.point, radius, destroyedBlocks);
+            WorldEditor.GroundImpact(contact.point, radius, destroyedBlocks);
             Pool.Contacts?.GroundImpact(contact.point, contact.normal, radius, destroyedBlocks);
         }
         countDestructions++;

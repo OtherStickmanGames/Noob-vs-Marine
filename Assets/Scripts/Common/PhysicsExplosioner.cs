@@ -4,7 +4,8 @@ using UnityEngine.Pool;
 
 public class PhysicsExplosioner : MonoBehaviour
 {
-    static RaycastHit[] hits = new RaycastHit[128];
+    const int CharacterMask = 1 << 8;
+    static Collider[] hits = new Collider[128];
 
     internal static void WarmBuffers()
     {
@@ -25,16 +26,20 @@ public class PhysicsExplosioner : MonoBehaviour
     {
         results.Clear();
 
-        // A full non-alloc buffer can be truncated. Recast before applying any forces.
+        // Local blast, not an unbounded sweep above the explosion. Include
+        // compound hit shapes and retry a saturated buffer before callbacks.
         int count;
-        while ((count = Physics.SphereCastNonAlloc(pos, radius * 1.3f, Vector3.up, hits)) == hits.Length)
-            hits = new RaycastHit[checked(hits.Length * 2)];
+        while ((count = Physics.OverlapSphereNonAlloc(pos, radius * 1.3f, hits, CharacterMask,
+                   QueryTriggerInteraction.Ignore)) == hits.Length)
+            hits = new Collider[checked(hits.Length * 2)];
 
         // Finish reading the shared hits first. Stun callbacks can trigger another explosion.
         for (int i = 0; i < count; i++)
         {
-            var collider = hits[i].collider;
-            if (!collider || !collider.TryGetComponent<Rigidbody>(out var body)) continue;
+            var collider = hits[i];
+            hits[i] = null;
+            var body = collider.attachedRigidbody;
+            if (!body) continue;
             var character = body.GetComponentInParent<Character>();
             if (character && !results.Contains(character)) results.Add(character);
         }

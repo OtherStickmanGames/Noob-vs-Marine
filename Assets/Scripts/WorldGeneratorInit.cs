@@ -34,6 +34,7 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
 
     public static WorldGeneratorInit Inst;
     internal GrenadeDebrisPool GrenadeDebris { get; private set; }
+    internal PhysicsDetail Detail { get; private set; }
 
     public Action worldCreated;
     public event Action<int, int, int> BlockRemoved;
@@ -109,11 +110,13 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
     {
         FrameBudget.RunPriorityWorks();
         structuralIntegrity?.Tick();
+        if (worldReady) Detail?.Schedule(GetActiveCamera());
         chunkDrawDistance?.TickAdaptation(Time.unscaledDeltaTime, worldReady, GameManager.Single == null || GameManager.Single.mapGenerated);
     }
 
     private void LateUpdate()
     {
+        Detail?.Finish();
         var view = GetActiveCamera();
         chunkDrawDistance?.UpdateVisibility(Time.unscaledDeltaTime, view);
         if (view && worldReady && (Time.frameCount & 3) == 0)
@@ -187,6 +190,8 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
 
     void ReleaseDebris()
     {
+        Detail?.Dispose();
+        Detail = null;
         GrenadeDebris?.Dispose();
         GrenadeDebris = null;
         DropedBlockGenerator.ClearMeshCache();
@@ -230,6 +235,7 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
         if (Application.isPlaying)
         {
             PhysicsExplosioner.WarmBuffers();
+            Detail = new PhysicsDetail(this);
             GrenadeDebris = new GrenadeDebrisPool(transform, mat);
         }
 
@@ -517,6 +523,7 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
     {
         if (worldReady) return false;
         if (GrenadeDebris != null && GrenadeDebris.WarmBatch()) return true;
+        if (Detail != null && Detail.Warm()) return true;
         if (chunkBuildIndex >= chunkBuildQueue.Count)
         {
             FinishWorldGeneration();
@@ -742,8 +749,12 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
         return chunck.mesh;
     }
 
+    double previousContactStep = -1;
+    Vector3Int previousContact;
+    int previousRadius;
+
     public void DestroySphere(Vector3 center, int radius, List<DestructedBlockData> destroyedBlocks = null,
-        bool rebuildImmediate = false, VoxelProjectileHit shot = default)
+        bool rebuildImmediate = false, VoxelProjectileHit shot = default, bool groundContact = false)
     {
         if (!uvLookupNative.IsCreated || size <= 0 || radius < 0)
             return;
@@ -751,6 +762,12 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
         if (rebuildImmediate)
             immediateDirtyKeys.Clear();
 
+        // Consecutive limbs often hit the same crater in the same PhysX step.
+        // Subtract only the already cleared cells. Keep separate fragment,
+        // vehicle, sound and particle events for every actual impact.
+        var cell = Vector3Int.FloorToInt(center);
+        bool overlap = groundContact && previousContactStep == Time.fixedTimeAsDouble &&
+            (previousContact - cell).sqrMagnitude <= (radius + previousRadius) * (radius + previousRadius);
         int radiusSq = radius * radius;
         foliageLayer?.BeginBlast(center);
         structuralIntegrity?.BeginEditBatch();
@@ -776,6 +793,8 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
 
                         int wx = Mathf.FloorToInt(center.x + xRange);
                         int wz = Mathf.FloorToInt(center.z + zRange);
+                        if (overlap && (new Vector3Int(wx, wy, wz) - previousContact).sqrMagnitude <= previousRadius * previousRadius)
+                            continue;
                         ApplyBlockDestructionAt(wx, wy, wz, destroyedBlocks, rebuildImmediate);
                     }
                 }
@@ -787,6 +806,12 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
             foliageLayer?.EndBlast();
         }
 
+        if (groundContact)
+        {
+            previousContactStep = Time.fixedTimeAsDouble;
+            previousContact = cell;
+            previousRadius = radius;
+        }
         structuralIntegrity?.DamageFragmentsInSphere(center, radius, destroyedBlocks);
         if (radius >= 2)
             structuralIntegrity?.ApplyExplosionImpulseToFragments(center, radius);

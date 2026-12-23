@@ -66,6 +66,8 @@ internal sealed class GrenadeDebrisPool
         var obj = piece.body.gameObject;
         if (obj.activeSelf) obj.SetActive(false);
         piece.blockId = blockId;
+        piece.body.solverIterations = Physics.defaultSolverIterations;
+        piece.body.sleepThreshold = Physics.sleepThreshold;
         piece.mesh.sharedMesh = generator.GetSharedCenteredMesh(blockId);
         piece.renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
         obj.transform.SetPositionAndRotation(origin + direction, Quaternion.LookRotation(direction));
@@ -73,6 +75,16 @@ internal sealed class GrenadeDebrisPool
         piece.body.linearVelocity = Vector3.zero;
         piece.body.angularVelocity = Vector3.zero;
         piece.body.AddForce(direction * impulse, ForceMode.Impulse);
+    }
+
+    public void CollectAwake(List<Rigidbody> results)
+    {
+        for (var node = order.Last; node != null; node = node.Previous)
+        {
+            var body = node.Value.body;
+            if (!body.gameObject.activeSelf) break;
+            if (!body.IsSleeping()) results.Add(body);
+        }
     }
 
     public void UpdateShadows(in DebrisShadows shadows)

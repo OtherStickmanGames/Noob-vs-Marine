@@ -26,6 +26,9 @@ namespace Legacy.Voxel
         public static double LastRenderMs { get; private set; }
         public static double LastWorkMs { get; private set; }
         public static double LastBetweenFramesMs { get; private set; }
+        public static double PhysicsMs { get; private set; }
+        public static int PhysicsSteps { get; private set; }
+        static long physicsStart;
 
         public static readonly double MsPerTick = 1000.0 / Stopwatch.Frequency;
 
@@ -41,6 +44,8 @@ namespace Legacy.Voxel
         static double workMs;
 
         struct FrameStartHook { }
+        struct PhysicsBeginHook { }
+        struct PhysicsEndHook { }
         struct ScriptsEndHook { }
         struct RenderEndHook { }
 
@@ -76,6 +81,9 @@ namespace Legacy.Voxel
             RemoveHooks(loop);
 
             AddHook(ref loop, typeof(Initialization), null, typeof(FrameStartHook), FrameStart);
+            // Measure PhysX plus collision callbacks, including catch-up steps.
+            AddHook(ref loop, typeof(FixedUpdate), typeof(FixedUpdate.PhysicsFixedUpdate), typeof(PhysicsBeginHook), BeginPhysics, true);
+            AddHook(ref loop, typeof(FixedUpdate), typeof(FixedUpdate.PhysicsFixedUpdate), typeof(PhysicsEndHook), EndPhysics);
             AddHook(ref loop, typeof(PreLateUpdate), typeof(PreLateUpdate.ScriptRunBehaviourLateUpdate), typeof(ScriptsEndHook), ScriptsEnd);
             AddHook(ref loop, typeof(PostLateUpdate), typeof(PostLateUpdate.FinishFrameRendering), typeof(RenderEndHook), RenderEnd);
 
@@ -94,7 +102,7 @@ namespace Legacy.Voxel
             PlayerLoop.SetPlayerLoop(loop);
         }
 
-        static void AddHook(ref PlayerLoopSystem loop, Type phase, Type after, Type hookType, PlayerLoopSystem.UpdateFunction hook)
+        static void AddHook(ref PlayerLoopSystem loop, Type phase, Type after, Type hookType, PlayerLoopSystem.UpdateFunction hook, bool before = false)
         {
             var phases = loop.subSystemList;
             if (phases == null)
@@ -110,7 +118,8 @@ namespace Legacy.Voxel
             if (after != null)
             {
                 int found = systems.FindIndex(system => system.type == after);
-                place = found >= 0 ? found + 1 : systems.Count;
+                if (found < 0 && phase == typeof(FixedUpdate)) return;
+                place = found >= 0 ? found + (before ? 0 : 1) : systems.Count;
             }
 
             systems.Insert(place, new PlayerLoopSystem { type = hookType, updateDelegate = hook });
@@ -132,13 +141,25 @@ namespace Legacy.Voxel
                 phases[i].subSystemList = Array.FindAll(
                     systems,
                     system => system.type != typeof(FrameStartHook)
+                           && system.type != typeof(PhysicsBeginHook)
+                           && system.type != typeof(PhysicsEndHook)
                            && system.type != typeof(ScriptsEndHook)
                            && system.type != typeof(RenderEndHook));
             }
         }
 
+        static void BeginPhysics() => physicsStart = Stopwatch.GetTimestamp();
+
+        static void EndPhysics()
+        {
+            PhysicsMs += (Stopwatch.GetTimestamp() - physicsStart) * MsPerTick;
+            PhysicsSteps++;
+        }
+
         static void FrameStart()
         {
+            PhysicsMs = 0;
+            PhysicsSteps = 0;
             frameStartTicks = Stopwatch.GetTimestamp();
 #if UNITY_WEBGL && !UNITY_EDITOR
             LastBetweenFramesMs = (frameStartTicks - frameEndTicks) * MsPerTick;
