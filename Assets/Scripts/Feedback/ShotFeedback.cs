@@ -48,7 +48,7 @@ public sealed class ShotFeedback : MonoBehaviour
     readonly int[] available = new int[256];
     readonly int[] selected = new int[256];
     ShotHud hud;
-    int Level => Quality == 0 ? autoLevel : Quality;
+    internal int Level => Quality == 0 ? autoLevel : Quality;
 
     void Awake()
     {

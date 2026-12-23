@@ -566,12 +566,7 @@ public class Character : MonoBehaviour
             //print("�������� ������ ������������");
             yield return new WaitForSeconds(3f);
 
-            foreach (var body in bodyparts)
-            {
-                var pos = body.transform.position;
-                var effect = Instantiate(simpleDisolveEffectPrefab, pos, Quaternion.identity);
-                effect.Play();
-            }
+            Pool.Contacts?.Dissolve(simpleDisolveEffectPrefab, transform.position, bodyparts);
 
             yield return new WaitForSeconds(1.38f);
 
@@ -606,27 +601,11 @@ public class Character : MonoBehaviour
         using (ListPool<DestructedBlockData>.Get(out var destroyedBlocks))
         {
             WorldEditor.Explosion(contact.point, radius, destroyedBlocks);
-            SpawnCollisionEffect(contact, radius, destroyedBlocks);
+            Pool.Contacts?.GroundImpact(contact.point, contact.normal, radius, destroyedBlocks);
         }
         countDestructions++;
         onGroundCollision?.Invoke();
         collisionTimer = 0;
-    }
-
-    static void SpawnCollisionEffect(ContactPoint contact, int radius, List<DestructedBlockData> destroyedBlocks)
-    {
-        if (destroyedBlocks.Count == 0) return;
-        var point = contact.point;
-        var cameraPosition = GameManager.Single.MainCamera.transform.position;
-        int limit = (point - cameraPosition).sqrMagnitude > 50f * 50f ? 8 : 30;
-        int length = Mathf.Min(destroyedBlocks.Count, limit);
-        var target = point + contact.normal * radius;
-        for (int i = 0; i < length; i++)
-        {
-            var effect = Pool.GetEffect(destroyedBlocks[i].pos);
-            effect.transform.forward = (target - destroyedBlocks[i].pos).normalized;
-            effect.Play();
-        }
     }
 
     public void SetInput(StarterAssetsInputs input) => _input = input;

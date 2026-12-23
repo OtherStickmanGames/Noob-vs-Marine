@@ -572,8 +572,7 @@ public sealed class DroppedWeapon : MonoBehaviour
         if (withEffect && dissolveEffectPrefab)
         {
             Vector3 pos = body ? body.worldCenterOfMass : transform.position;
-            ParticleSystem effect = Instantiate(dissolveEffectPrefab, pos, Quaternion.identity);
-            effect.Play();
+            Pool.Contacts?.Dissolve(dissolveEffectPrefab, pos);
         }
 
         Destroy(gameObject);

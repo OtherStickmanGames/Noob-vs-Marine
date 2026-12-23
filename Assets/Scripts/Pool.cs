@@ -17,7 +17,7 @@ public class Pool : MonoBehaviour
     static private ObjectPool<AudioSource> boomSoundPool;
     static private ObjectPool<AudioSource> grenkaLandedSoundPool;
     static private ObjectPool<AudioSource> soundsPool;
-    static private ObjectPool<ParticleSystem> hitStoneEffectsPool;
+    internal static CombatParticles Contacts { get; private set; }
     static private ObjectPool<ParticleSystem> explossionEffectsPool;
 
 
@@ -26,7 +26,7 @@ public class Pool : MonoBehaviour
         boomSoundPool = new ObjectPool<AudioSource>(boomSoundPrefab, 30, transform);
         grenkaLandedSoundPool = new ObjectPool<AudioSource>(grenkaLandedPrefab, 10, transform);
         soundsPool = new ObjectPool<AudioSource>(soundPrefab, 30, transform);
-        hitStoneEffectsPool = new ObjectPool<ParticleSystem>(hitStoneEffectPrefab, 60, transform);
+        Contacts = new CombatParticles(hitStoneEffectPrefab, transform);
         explossionEffectsPool = new ObjectPool<ParticleSystem>(explosionPrefab, 15, transform);
     }
 
@@ -65,12 +65,9 @@ public class Pool : MonoBehaviour
         return sound;
     }
 
-    static ParticleSystem particleEffect;
-    public static ParticleSystem GetEffect(Vector3 pos)
-    {
-        particleEffect = hitStoneEffectsPool.Get(pos);
-        return particleEffect;
-    }
+    void LateUpdate() => Contacts?.Tick();
+
+    void OnDestroy() => Contacts = null;
 
     public static ParticleSystem GetExplossion(Vector3 pos)
     {
