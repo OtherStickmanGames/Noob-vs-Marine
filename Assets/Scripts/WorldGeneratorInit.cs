@@ -233,6 +233,8 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
             PhysicsExplosioner.WarmBuffers();
             Detail = new PhysicsDetail(this);
             GrenadeDebris = new GrenadeDebrisPool(transform, mat);
+            // Brings CharacterDetail along.
+            if (!TryGetComponent<CharacterDetailResume>(out _)) gameObject.AddComponent<CharacterDetailResume>();
         }
 
         size = Mathf.Max(1, map.width / Mathf.Max(1, chunkCount));

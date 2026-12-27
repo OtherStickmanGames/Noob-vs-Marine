@@ -278,6 +278,24 @@ public class ChunkDrawDistanceTests
         Assert.IsFalse(controller.MayDropTier);
     }
 
+    // distance, view depth, current level, expected level. Simplified from 60 m, fog ends at 154 m.
+    [TestCase(40f, 40f, "Full", "Full")]
+    [TestCase(61f, 61f, "Full", "Full", TestName = "CharacterDetail_KeepsFullDetailOnTheBorder")]
+    [TestCase(61f, 61f, "Reduced", "Reduced", TestName = "CharacterDetail_KeepsReducedDetailOnTheBorder")]
+    [TestCase(80f, 80f, "Full", "Reduced")]
+    [TestCase(170f, 130f, "Reduced", "Reduced", TestName = "CharacterDetail_StaysVisibleWhereFogIsThinAtTheScreenEdge")]
+    [TestCase(160f, 160f, "Reduced", "Hidden")]
+    [TestCase(155f, 155f, "Hidden", "Hidden")]
+    [TestCase(200f, -200f, "Reduced", "Reduced")]
+    public void CharacterDetail_PicksLevelByDistanceAndFog(float distance, float depth, string current, string expected)
+    {
+        var type = typeof(Character).Assembly.GetType("CharacterDetail");
+        var level = type.GetNestedType("Level", System.Reflection.BindingFlags.NonPublic);
+        var result = type.GetMethod("LevelFor", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+            .Invoke(null, new[] { distance, depth, 60f, 154f, System.Enum.Parse(level, current) });
+        Assert.AreEqual(expected, result.ToString());
+    }
+
     static Chunck CreateTestChunk(Transform parent, Vector3Int key, int size, Mesh mesh, byte blockId)
     {
         var go = new GameObject($"Chunk_{key.x}_{key.y}_{key.z}");

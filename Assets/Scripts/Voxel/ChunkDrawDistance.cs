@@ -20,12 +20,15 @@ namespace Legacy.Voxel
         public readonly float chunkDistance;
         public readonly float shadowDistance;
         public readonly float foliageMaxDistance;
+        /// <summary>Beyond it characters are animated less often and cast no shadow (CharacterDetail).</summary>
+        public readonly float characterDistance;
 
-        public ChunkDrawDistanceProfile(float chunkDistance, float shadowDistance, float foliageMaxDistance)
+        public ChunkDrawDistanceProfile(float chunkDistance, float shadowDistance, float foliageMaxDistance, float characterDistance)
         {
             this.chunkDistance = chunkDistance;
             this.shadowDistance = shadowDistance;
             this.foliageMaxDistance = foliageMaxDistance;
+            this.characterDistance = characterDistance;
         }
     }
 
@@ -41,11 +44,11 @@ namespace Legacy.Voxel
         static readonly ChunkDrawDistanceProfile[] Profiles =
         {
             // Placeholder index 0 (Auto resolves dynamically to tiers 1..4).
-            new ChunkDrawDistanceProfile(320f, 200f, float.PositiveInfinity),
-            new ChunkDrawDistanceProfile(160f, 85f, 72f),
-            new ChunkDrawDistanceProfile(230f, 130f, 95f),
-            new ChunkDrawDistanceProfile(320f, 200f, float.PositiveInfinity),
-            new ChunkDrawDistanceProfile(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity),
+            new ChunkDrawDistanceProfile(320f, 200f, float.PositiveInfinity, 60f),
+            new ChunkDrawDistanceProfile(160f, 85f, 72f, 40f),
+            new ChunkDrawDistanceProfile(230f, 130f, 95f, 50f),
+            new ChunkDrawDistanceProfile(320f, 200f, float.PositiveInfinity, 60f),
+            new ChunkDrawDistanceProfile(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity, 80f),
         };
 
         public static ChunkDrawDistanceMode Mode { get; private set; }
@@ -144,6 +147,7 @@ namespace Legacy.Voxel
         bool disposed;
 
         public float CurrentChunkDistance => currentChunkDistance;
+        public float CharacterDistance => ChunkDrawDistanceSettings.GetProfile(ActiveTier).characterDistance;
         public int ActiveTier => ChunkDrawDistanceSettings.Mode == ChunkDrawDistanceMode.Auto
             ? autoTier
             : ChunkDrawDistanceSettings.ModeIndex;
