@@ -440,7 +440,7 @@ namespace Legacy.Vehicles
                 if (part) part.linearVelocity = velocity;
         }
 
-        void Detach()
+        internal void Detach()
         {
             var actor = Occupant;
             if (ReferenceEquals(actor, null)) return;

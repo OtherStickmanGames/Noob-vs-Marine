@@ -6,7 +6,7 @@ using UnityEngine.UI;
 
 public sealed class GameSettingsMenu : MonoBehaviour
 {
-    private const string ShowFpsKey = "Legacy.Settings.ShowFps";
+    private const string ShowFpsKey = "Legacy.Settings.FpsCounter";
 
     [SerializeField] private GameObject panel;
     [SerializeField] private Button openButton;
@@ -34,7 +34,7 @@ public sealed class GameSettingsMenu : MonoBehaviour
         }
 
         BuildEffectRows();
-        bool showFps = PlayerPrefs.GetInt(ShowFpsKey, 1) != 0;
+        bool showFps = PlayerPrefs.GetInt(ShowFpsKey, 0) != 0;
         fpsToggle.SetIsOnWithoutNotify(showFps);
         ApplyFps(showFps);
 
@@ -91,6 +91,7 @@ public sealed class GameSettingsMenu : MonoBehaviour
 
         var eventSystem = EventSystem.current;
         previousSelection = eventSystem ? eventSystem.currentSelectedGameObject : null;
+        ShowRespawn(pausedGame && pausedGame.CanRespawnPlayer);
         panel.SetActive(true);
         RefreshOpenButton();
         if (eventSystem)
@@ -120,6 +121,8 @@ public sealed class GameSettingsMenu : MonoBehaviour
     static readonly string[] Levels = { "Авто", "Низкое", "Среднее", "Высокое" };
     Toggle shakeRow, qualityRow, drawDistanceRow;
     TMP_Text qualityValue, drawDistanceValue;
+    Button respawnButton;
+    Vector2 closeAnchorMin, closeAnchorMax, closeSize;
 
     void BuildEffectRows()
     {
@@ -162,6 +165,64 @@ public sealed class GameSettingsMenu : MonoBehaviour
         Link(qualityRow, shakeRow, drawDistanceRow);
         Link(drawDistanceRow, qualityRow, closeButton);
         Link(closeButton, drawDistanceRow, null);
+        BuildRespawnButton();
+    }
+
+    void BuildRespawnButton()
+    {
+        var close = (RectTransform)closeButton.transform;
+        closeAnchorMin = close.anchorMin;
+        closeAnchorMax = close.anchorMax;
+        closeSize = close.sizeDelta;
+
+        respawnButton = Instantiate(closeButton, close.parent);
+        respawnButton.name = "Respawn";
+        var label = respawnButton.transform.Find("Label").GetComponent<TMP_Text>();
+        label.enableAutoSizing = true;
+        label.fontSizeMin = 26f;
+        label.alignment = TextAlignmentOptions.Capline;
+        label.SetText("ВОЗРОДИТЬСЯ");
+        respawnButton.onClick.AddListener(Respawn);
+        PlaceInFooter((RectTransform)respawnButton.transform, 0.09f, 0.57f);
+
+        respawnButton.navigation = new Navigation
+        {
+            mode = Navigation.Mode.Explicit, selectOnUp = drawDistanceRow, selectOnRight = closeButton
+        };
+        closeButton.navigation = new Navigation
+        {
+            mode = Navigation.Mode.Explicit, selectOnUp = drawDistanceRow, selectOnLeft = respawnButton
+        };
+    }
+
+    // The respawn button shares the footer with the close button, which is centered when alone.
+    void ShowRespawn(bool show)
+    {
+        respawnButton.gameObject.SetActive(show);
+        var close = (RectTransform)closeButton.transform;
+        if (show)
+        {
+            PlaceInFooter(close, 0.59f, 0.91f);
+            return;
+        }
+
+        close.anchorMin = closeAnchorMin;
+        close.anchorMax = closeAnchorMax;
+        close.sizeDelta = closeSize;
+    }
+
+    static void PlaceInFooter(RectTransform button, float left, float right)
+    {
+        button.anchorMin = new Vector2(left, button.anchorMin.y);
+        button.anchorMax = new Vector2(right, button.anchorMax.y);
+        button.sizeDelta = new Vector2(0f, button.sizeDelta.y);
+    }
+
+    void Respawn()
+    {
+        Close();
+        if (GameManager.Single)
+            GameManager.Single.RespawnPlayer();
     }
 
     Toggle CreateCycleRow(string rowName, string label, out TMP_Text valueText)

@@ -180,6 +180,26 @@ public class GameManager : MonoBehaviour
         SetCursorVisible(false);
     }
 
+    internal bool CanRespawnPlayer =>
+        !GameComplete && player && player.Character && !player.Character.IsAnig;
+
+    // Returns a living player to the team base. Not counted as a death.
+    internal void RespawnPlayer()
+    {
+        if (!CanRespawnPlayer)
+            return;
+
+        var old = player.Character;
+        var seat = Legacy.Vehicles.VehicleSeat.For(old);
+        if (seat)
+            seat.Detach();
+
+        allPlayers.Remove(old);
+        old.gameObject.SetActive(false);
+        Destroy(old.gameObject);
+        SpawnPlayer();
+    }
+
     private void Player_Disappeared()
     {
         chooseTeamCamera.Priority = 12;
