@@ -45,10 +45,12 @@ public sealed class Pathfinder : MonoBehaviour
     PathfinderAgent active;
     Character destination;
     int revision;
+    FrameWork searchWork;
 
     void Awake()
     {
         Single = this;
+        searchWork = new FrameWork("PathSearch", SearchPack);
         personalities = new NativeHashMap<FixedString128Bytes, Personality>(32, Allocator.Persistent);
         reports = new NativeList<Report>(64, Allocator.Persistent);
         queue = new NativeList<int>(32, Allocator.Persistent);
@@ -104,6 +106,7 @@ public sealed class Pathfinder : MonoBehaviour
             }
         }
         Ready = true;
+        FrameBudget.Add(searchWork);
         onAvailable?.Invoke();
     }
 
@@ -207,17 +210,24 @@ public sealed class Pathfinder : MonoBehaviour
     {
         if (!Ready || Time.deltaTime <= 0 || GameManager.IsGameplayInputBlocked) return;
         if (fragments != null && world && world.StructuralIntegrity != null)
-        {
             fragments.Tick(Time.frameCount, world.StructuralIntegrity);
-            // Do not spend the A* budget finishing a deferred fragment refresh.
-            if (fragments.RefreshPending) return;
-        }
-        double deadline = Time.realtimeSinceStartupAsDouble + Settings.milliseconds * .001;
+    }
+
+    // One FrameBudget pack: half of the former fixed per-frame slice. A busy frame gives the search
+    // this one pack, a free frame repeats it while there is time. Returns false when idle.
+    bool SearchPack()
+    {
+        if (!Ready || Time.deltaTime <= 0 || GameManager.IsGameplayInputBlocked) return false;
+        // Do not spend the A* budget finishing a deferred fragment refresh.
+        if (fragments != null && fragments.RefreshPending) return false;
+        double deadline = Time.realtimeSinceStartupAsDouble + Settings.milliseconds * .0005;
         for (int i = reports.Length - 1; i >= 0; i--) if (reports[i].expiry <= Time.time) Forget(i);
+        bool worked = false;
         while (Navigator.DirtyCount > 0)
         {
             Navigator.Refresh(24);
-            if (Time.realtimeSinceStartupAsDouble >= deadline) return;
+            worked = true;
+            if (Time.realtimeSinceStartupAsDouble >= deadline) return true;
         }
         int completed = 0;
         do
@@ -229,7 +239,7 @@ public sealed class Pathfinder : MonoBehaviour
             }
             if (!active)
             {
-                if (queue.Length == 0) return;
+                if (queue.Length == 0) return worked;
                 var agent = registry.Resolve(queue[0]);
                 queue.RemoveAt(0);
                 if (!agent) continue;
@@ -244,6 +254,7 @@ public sealed class Pathfinder : MonoBehaviour
                 Navigator.Begin(agent.Query(), agent.Team, agent.RouteBuffer);
             }
             var state = Navigator.Advance(Settings.expansionsPerSlice);
+            worked = true;
             if (state == RouteState.Running) continue;
             var recipient = active;
             active = null;
@@ -251,12 +262,14 @@ public sealed class Pathfinder : MonoBehaviour
             Completed++;
             if (state == RouteState.Unreachable) Unreachable++;
             recipient.Receive(state, revision);
-        } while (completed < Settings.searchesPerFrame && Time.realtimeSinceStartupAsDouble < deadline);
+        } while (completed < Settings.searchesPerPack && Time.realtimeSinceStartupAsDouble < deadline);
+        return true;
     }
 
     void OnDestroy()
     {
         Ready = false;
+        FrameBudget.Remove(searchWork);
         if (world)
         {
             world.worldCreated -= Init;

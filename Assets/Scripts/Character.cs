@@ -68,6 +68,9 @@ public class Character : MonoBehaviour
     public bool IsStun;
     public bool IsShot;
     public bool IsAnig;
+    internal bool IsRagdolled { get; private set; }
+    public bool IsGettingUp => recovery != null && recovery.IsPlaying;
+    RagdollRecovery recovery;
     
 
     public Action<bool> onStunChange;
@@ -114,6 +117,8 @@ public class Character : MonoBehaviour
             item.isKinematic = true;
         }
 
+        SetRigsWeight(0f);
+
         if (grenkaRig)
             grenkaRig.weight = 0;
 
@@ -123,6 +128,7 @@ public class Character : MonoBehaviour
         }
 
         InitRigidbodyesCallbacks();
+        recovery = new RagdollRecovery(this, animator, characterController, rigs, grenkaRig);
     }
 
     private void Health_Changed(HealthComponent health, Character damager)
@@ -130,6 +136,8 @@ public class Character : MonoBehaviour
         if (health.Value <= 0 && !IsAnig)
         {
             IsAnig = true;
+            if (recovery != null && recovery.IsPlaying)
+                EnableDisableRagdoll(true);
 
             CharacterDeathInfo deathInfo = health.LastDamageInfo;
             health.LastDamageInfo = default;
@@ -168,7 +176,7 @@ public class Character : MonoBehaviour
             IsShot = _input.shoting;
 
 
-            if (Input.GetMouseButtonDown(1))
+            if (Input.GetMouseButtonDown(1) && !IsStun && !IsAnig)
             {
                 ThrowGrenka();
             }
@@ -179,15 +187,27 @@ public class Character : MonoBehaviour
             }
         }
 
-        if (IsShot && !shoting)
+        if (IsStun)
         {
-            Shot();
+            if (shoting)
+            {
+                Idle();
+            }
+        }
+        else
+        {
+            if (IsShot && !shoting)
+            {
+                Shot();
+            }
+
+            if(!IsShot && shoting)
+            {
+                Idle();
+            }
         }
 
-        if(!IsShot && shoting)
-        {
-            Idle();
-        }
+        recovery?.TickUpdate(deltaTime);
 
         if(bodyparts != null && bodyparts.Length > 0 && bodyparts[0] && bodyparts[0].transform.position.y < -50 && !IsAnig)
         {
@@ -220,6 +240,12 @@ public class Character : MonoBehaviour
 
     private void LateUpdate()
     {
+        if (recovery != null && recovery.TickLateUpdate())
+        {
+            CompleteWakeUp();
+            return;
+        }
+
         reduced?.SyncPose();
         IntervalingCheckStun();
     }
@@ -243,17 +269,7 @@ public class Character : MonoBehaviour
     public void Shot()
     {
         shoting = true;
-
-        foreach (var item in rigs)
-        {
-            if (shotTween != null)
-            {
-                LeanTween.cancel(shotTween.uniqueId);
-                //print("������� �������");
-            }
-            shotTween = LeanTween.value(gameObject, v => item.weight = v, 0, weightIK, 0.18f).setOnComplete(() => shotTween = null);
-            item.weight = weightIK;
-        }
+        TweenRigsWeight(weightIK, 0.18f);
 
         //if (fireRate < rateOfFire)
         //    return;
@@ -287,24 +303,51 @@ public class Character : MonoBehaviour
 
     void EnableAttackIKs()
     {
-        foreach (var item in rigs)
-        {
-            LeanTween.value(gameObject, v => item.weight = v, 0, weightIK, 0.18f);
-            item.weight = weightIK;
-        }
+        TweenRigsWeight(weightIK, 0.18f);
     }
 
     void Idle()
     {
         shoting = false;
-        
+        TweenRigsWeight(0f, 0.38f);
+        animator.SetBool("Shoting", false);
+    }
+
+    void SetRigsWeight(float weight)
+    {
+        if (rigs == null)
+            return;
+
         foreach (var item in rigs)
         {
-            LeanTween.value(gameObject, v => item.weight = v, weightIK, 0, 0.38f);
-            item.weight = 0;
+            if (item)
+                item.weight = weight;
+        }
+    }
+
+    void TweenRigsWeight(float targetWeight, float duration)
+    {
+        if (shotTween != null)
+        {
+            LeanTween.cancel(shotTween.uniqueId);
+            shotTween = null;
         }
 
-        animator.SetBool("Shoting", false);
+        if (rigs == null || rigs.Length == 0)
+            return;
+
+        float startWeight = 0f;
+        foreach (var item in rigs)
+        {
+            if (item)
+            {
+                startWeight = item.weight;
+                break;
+            }
+        }
+
+        shotTween = LeanTween.value(gameObject, SetRigsWeight, startWeight, targetWeight, duration)
+            .setOnComplete(() => shotTween = null);
     }
 
     // From Animation
@@ -444,7 +487,7 @@ public class Character : MonoBehaviour
 
     void IntervalingCheckStun()
     {
-        if (!IsStun || healthComponent.Value <= 0)
+        if (!IsRagdolled || healthComponent.Value <= 0)
             return;
 
         delayBetweenCheckStun += Time.deltaTime;
@@ -475,7 +518,24 @@ public class Character : MonoBehaviour
 
     public void EnableDisableRagdoll(bool value)
     {
+        if (value)
+        {
+            recovery?.Cancel();
+            if (shotTween != null)
+            {
+                LeanTween.cancel(shotTween.uniqueId);
+                shotTween = null;
+            }
+            LeanTween.cancel(throwGrenkaTweenId);
+            shoting = false;
+            grenkaThrowing = false;
+            SetRigsWeight(0f);
+            if (grenkaRig)
+                grenkaRig.weight = 0f;
+        }
+
         RestoreRagdoll();
+        IsRagdolled = value;
         if (value)
         {
             lastLaunch = Time.time;
@@ -484,7 +544,11 @@ public class Character : MonoBehaviour
         }
 
         if (animator)
+        {
+            if (value)
+                animator.SetBool("Shoting", false);
             animator.enabled = !value;
+        }
 
         foreach (var item in bodyparts)
         {
@@ -508,6 +572,11 @@ public class Character : MonoBehaviour
     public void WakeUp()
     {
         RestoreRagdoll();
+        IsRagdolled = false;
+
+        if (recovery != null && recovery.BeginWakeUp())
+            return;
+
         var pelvis = Array.Find(bodyparts, part => part.CompareTag("Pelvis"));
         var pelvisPosition = pelvis.position;
         var landingPosition = pelvisPosition;
@@ -524,6 +593,19 @@ public class Character : MonoBehaviour
         pelvis.transform.position = pelvisPosition;
         characterController.enabled = true;
         EnableDisableRagdoll(false);
+    }
+
+    void CompleteWakeUp()
+    {
+        IsStun = false;
+        if (characterController)
+            characterController.detectCollisions = true;
+
+        var moveComponent = GetComponent<MoveComponent>();
+        if (moveComponent)
+            moveComponent.Sleep = false;
+
+        onStunChange?.Invoke(false);
     }
 
     float TotalRigidbodysVelocity()

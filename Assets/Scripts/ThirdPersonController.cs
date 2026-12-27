@@ -56,6 +56,10 @@ namespace StarterAssets
         [Tooltip("What layers the character uses as ground")]
         public LayerMask GroundLayers;
 
+        [Header("Smooth Step Climb")]
+        [Tooltip("Smoothly climbs 1-block terrain steps instead of snapping in a single frame")]
+        public StepClimbSettings StepClimb = StepClimbSettings.Default;
+
         [Header("Cinemachine")]
         [Tooltip("The follow target set in the Cinemachine Virtual Camera that the camera will follow")]
         public GameObject CinemachineCameraTarget;
@@ -103,11 +107,15 @@ namespace StarterAssets
         private StarterAssetsInputs _input;
         internal StarterAssetsInputs Controls => _input;
         private bool _resumingOnFoot;
+        private readonly SmoothStepClimber _stepClimber = new SmoothStepClimber();
+        private int GroundAndFragmentMask => GroundLayers.value | (1 << Legacy.Voxel.VoxelFragment.FragmentLayer);
         internal void ResumeView(Vector3 angles)
         {
             // Boarding can interrupt a jump. Do not replay it on dismount.
             _verticalVelocity = _speed = _animationBlend = 0;
             _resumingOnFoot = true;
+            _stepClimber.Reset(_controller);
+            _stepClimber.ClearLastFrameFlag();
             if (_input) _input.jump = false;
             _cinemachineTargetYaw = angles.y;
             _cinemachineTargetPitch = Mathf.Clamp(Mathf.DeltaAngle(0, angles.x) - CameraAngleOverride, BottomClamp, TopClamp);
@@ -168,12 +176,26 @@ namespace StarterAssets
             // reset our timeouts on start
             _jumpTimeoutDelta = JumpTimeout;
             _fallTimeoutDelta = FallTimeout;
+            _stepClimber.SyncControllerStepOffset(_controller, StepClimb);
+        }
+
+        private void OnDisable()
+        {
+            _stepClimber.Reset(_controller);
+            _stepClimber.ClearLastFrameFlag();
         }
 
         private void Update()
         {
-            if (Time.deltaTime <= 0f || character.IsStun || GameManager.IsGameplayInputBlocked)
+            if (Time.deltaTime <= 0f || GameManager.IsGameplayInputBlocked)
                 return;
+
+            if (character.IsStun)
+            {
+                _stepClimber.Reset(_controller);
+                _stepClimber.ClearLastFrameFlag();
+                return;
+            }
 
             TryGetComponent(out _animator);
             if (!_animator)
@@ -207,15 +229,22 @@ namespace StarterAssets
 
         private void GroundedCheck()
         {
-            // set sphere position, with offset
-            Vector3 spherePosition = new Vector3(transform.position.x, transform.position.y - GroundedOffset,
-                transform.position.z);
-            // A fragment touching the side of the probe must not grant an airborne jump.
-            int groundMask = GroundLayers.value;
-            if (_controller.isGrounded)
-                groundMask |= 1 << Legacy.Voxel.VoxelFragment.FragmentLayer;
-            Grounded = Physics.CheckSphere(spherePosition, GroundedRadius, groundMask,
-                QueryTriggerInteraction.Ignore);
+            if (_stepClimber.IsStepping)
+            {
+                Grounded = true;
+            }
+            else
+            {
+                // set sphere position, with offset
+                Vector3 spherePosition = new Vector3(transform.position.x, transform.position.y - GroundedOffset,
+                    transform.position.z);
+                // A fragment touching the side of the probe must not grant an airborne jump.
+                int groundMask = GroundLayers.value;
+                if (_controller.isGrounded)
+                    groundMask |= 1 << Legacy.Voxel.VoxelFragment.FragmentLayer;
+                Grounded = Physics.CheckSphere(spherePosition, GroundedRadius, groundMask,
+                    QueryTriggerInteraction.Ignore);
+            }
 
             // update animator if using character
             if (_hasAnimator)
@@ -258,8 +287,11 @@ namespace StarterAssets
 
             // a reference to the players current horizontal velocity
             // CharacterController retains the last Move velocity while disabled in a seat.
-            float currentHorizontalSpeed = _resumingOnFoot ? 0f :
-                new Vector3(_controller.velocity.x, 0.0f, _controller.velocity.z).magnitude;
+            float currentHorizontalSpeed = _resumingOnFoot
+                ? 0f
+                : _stepClimber.WasSteppingLastFrame
+                    ? _speed
+                    : new Vector3(_controller.velocity.x, 0.0f, _controller.velocity.z).magnitude;
             _resumingOnFoot = false;
 
             float speedOffset = 0.1f;
@@ -306,10 +338,33 @@ namespace StarterAssets
 
 
             Vector3 targetDirection = Quaternion.Euler(0.0f, _targetRotation, 0.0f) * Vector3.forward;
+            bool hasMoveInput = _input.move != Vector2.zero;
+
+            bool stepping = _stepClimber.UpdateStep(
+                _controller,
+                StepClimb,
+                GroundAndFragmentMask,
+                Grounded,
+                hasMoveInput,
+                targetDirection,
+                _speed,
+                targetSpeed,
+                _verticalVelocity,
+                Time.deltaTime,
+                out float stepDeltaY);
+
+            if (stepping)
+                _verticalVelocity = 0f;
+            else if (_stepClimber.WasSteppingLastFrame && _verticalVelocity <= 0f)
+                _verticalVelocity = -2f;
+
+            Vector3 motion = targetDirection.normalized * (_speed * Time.deltaTime) +
+                             new Vector3(0.0f, stepping ? stepDeltaY : _verticalVelocity * Time.deltaTime, 0.0f);
 
             // move the player
-            _controller.Move(targetDirection.normalized * (_speed * Time.deltaTime) +
-                             new Vector3(0.0f, _verticalVelocity, 0.0f) * Time.deltaTime);
+            CollisionFlags moveFlags = _controller.Move(motion);
+            if (_stepClimber.CompleteAfterMove(_controller, moveFlags))
+                _verticalVelocity = -2f;
 
             // update animator if using character
             if (_hasAnimator)
@@ -336,12 +391,13 @@ namespace StarterAssets
                 // stop our velocity dropping infinitely when grounded
                 if (_verticalVelocity < 0.0f)
                 {
-                    _verticalVelocity = -2f;
+                    _verticalVelocity = _stepClimber.IsStepping ? 0f : -2f;
                 }
 
                 // Jump
                 if (_input.jump && _jumpTimeoutDelta <= 0.0f)
                 {
+                    _stepClimber.Reset(_controller);
                     // the square root of H * -2 * G = how much velocity needed to reach desired height
                     _verticalVelocity = Mathf.Sqrt(JumpHeight * -2f * Gravity);
 
@@ -382,7 +438,7 @@ namespace StarterAssets
             }
 
             // apply gravity over time if under terminal (multiply by delta time twice to linearly speed up over time)
-            if (_verticalVelocity < _terminalVelocity)
+            if (!_stepClimber.IsStepping && _verticalVelocity < _terminalVelocity)
             {
                 _verticalVelocity += Gravity * Time.deltaTime;
             }

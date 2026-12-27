@@ -124,6 +124,8 @@ namespace Legacy.Voxel
         int lowFpsSeconds;
         int highFpsSeconds;
         float warmupRemaining;
+        // Unknown (0) until the first sample after a reset.
+        float lastAutoFps;
         bool worldReady;
 
         float currentChunkDistance = float.PositiveInfinity;
@@ -145,6 +147,14 @@ namespace Legacy.Voxel
         public int ActiveTier => ChunkDrawDistanceSettings.Mode == ChunkDrawDistanceMode.Auto
             ? autoTier
             : ChunkDrawDistanceSettings.ModeIndex;
+        /// <summary>
+        /// FPS is low or not measured yet, and a lower tier is left to try. While this holds, the frame
+        /// budget keeps aiming at 60 FPS instead of accepting 30.
+        /// </summary>
+        public bool MayDropTier => worldReady
+            && ChunkDrawDistanceSettings.Mode == ChunkDrawDistanceMode.Auto
+            && autoTier > (int)ChunkDrawDistanceMode.Near
+            && lastAutoFps < AutoDownFpsThreshold;
         public int TrackedChunkCount => trackedChunks.Count;
 
         public int VisibleChunkCount
@@ -199,6 +209,7 @@ namespace Legacy.Voxel
         {
             worldReady = true;
             warmupRemaining = AutoWarmupSeconds;
+            lastAutoFps = 0f;
             autoElapsed = 0f;
             autoFrames = 0;
             lowFpsSeconds = 0;
@@ -213,6 +224,7 @@ namespace Legacy.Voxel
 
             ChunkDrawDistanceSettings.ReadSettings();
             autoTier = ChunkDrawDistanceSettings.DefaultAutoTier();
+            lastAutoFps = 0f;
             autoElapsed = 0f;
             autoFrames = 0;
             lowFpsSeconds = 0;
@@ -268,6 +280,7 @@ namespace Legacy.Voxel
                 return;
 
             float fps = autoFrames / autoElapsed;
+            lastAutoFps = fps;
             autoElapsed = 0f;
             autoFrames = 0;
 

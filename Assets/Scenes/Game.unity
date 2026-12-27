@@ -12808,7 +12808,7 @@ PrefabInstance:
     - target: {fileID: 4878752330200403083, guid: 73f5e308657e8ca42b2e8770846f9585,
         type: 3}
       propertyPath: m_StepOffset
-      value: 1.3
+      value: 0.3
       objectReference: {fileID: 0}
     - target: {fileID: 7105184739706369518, guid: 73f5e308657e8ca42b2e8770846f9585,
         type: 3}
@@ -13040,7 +13040,7 @@ PrefabInstance:
     - target: {fileID: 4407581778770850902, guid: 4bae49b5dde6f1247adb394c5ac0c8d5,
         type: 3}
       propertyPath: m_StepOffset
-      value: 1.1
+      value: 0.3
       objectReference: {fileID: 0}
     - target: {fileID: 7169469180667595277, guid: 4bae49b5dde6f1247adb394c5ac0c8d5,
         type: 3}

@@ -108,6 +108,7 @@ public class UI : MonoBehaviour
         else
         {
             waitWorldGenerate.SetActive(true);
+            Legacy.Voxel.FrameBudget.Loading = true;
         }
     }
 

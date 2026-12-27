@@ -40,9 +40,11 @@ public sealed class NavigationSettings : ScriptableObject
     [Min(0)] public float troubleCost = 32;
 
     [Header("Frame budgets")]
+    [Tooltip("Search time per frame when there is room. Busy frames get half, free frames can get more.")]
     [Min(0.1f)] public float milliseconds = 2;
     [Range(8, 512)] public int expansionsPerSlice = 64;
-    [Range(1, 8)] public int searchesPerFrame = 2;
+    [UnityEngine.Serialization.FormerlySerializedAs("searchesPerFrame")]
+    [Range(1, 8)] public int searchesPerPack = 2;
     [Min(0.1f)] public float startupMilliseconds = 6;
 
     [Header("Scene gizmos (Editor only)")]

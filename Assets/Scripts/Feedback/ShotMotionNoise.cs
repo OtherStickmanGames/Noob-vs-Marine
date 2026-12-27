@@ -28,6 +28,7 @@ public sealed class ShotMotionNoise : MonoBehaviour
 
     Character character;
     Animator animator;
+    CharacterBoneOverlay overlay;
     Transform chest;
     Transform upperChest;
     Transform head;
@@ -38,7 +39,7 @@ public sealed class ShotMotionNoise : MonoBehaviour
 
     bool hasShotSpeedParam;
     bool initialized;
-    bool hasAppliedPose;
+    bool hasAppliedWeaponPose;
 
     float seedA, seedB, seedC;
     float timeOffset;
@@ -47,11 +48,6 @@ public sealed class ShotMotionNoise : MonoBehaviour
     float weaponKick;
     float speedImpulse;
 
-    Quaternion lastChestDelta = Quaternion.identity;
-    Quaternion lastUpperChestDelta = Quaternion.identity;
-    Quaternion lastHeadDelta = Quaternion.identity;
-    Quaternion lastRightArmDelta = Quaternion.identity;
-    Quaternion lastLeftArmDelta = Quaternion.identity;
     Vector3 lastWeaponPosDelta;
 
     void Start()
@@ -61,6 +57,7 @@ public sealed class ShotMotionNoise : MonoBehaviour
 
         animator = GetComponent<Animator>();
         if (!animator) animator = GetComponentInChildren<Animator>();
+        overlay = CharacterBoneOverlay.For(gameObject);
 
         if (animator && animator.isHuman)
         {
@@ -135,10 +132,11 @@ public sealed class ShotMotionNoise : MonoBehaviour
 
     public void DetachWeapon()
     {
-        if (hasAppliedPose && weapon)
+        if (hasAppliedWeaponPose && weapon)
             weapon.localPosition -= lastWeaponPosDelta;
 
         lastWeaponPosDelta = Vector3.zero;
+        hasAppliedWeaponPose = false;
         weaponKick = 0f;
         weapon = null;
     }
@@ -159,8 +157,8 @@ public sealed class ShotMotionNoise : MonoBehaviour
 
     void Update()
     {
-        // Revert before Animator/RigBuilder run so offscreen culling never accumulates bone offsets.
-        RevertAppliedPose();
+        // Revert before Animator/RigBuilder run so offscreen culling never accumulates weapon kickback.
+        RevertWeaponPose();
 
         if (!initialized || !character || !animator || !animator.enabled || character.IsStun || character.IsAnig)
         {
@@ -215,74 +213,35 @@ public sealed class ShotMotionNoise : MonoBehaviour
         float totalYaw   = noiseWeight * (recoilYaw   + swayYaw   * swayAmplitude);
         float totalRoll  = noiseWeight * (recoilRoll  + swayRoll  * (swayAmplitude * 0.7f));
 
-        Vector3 rootRight = transform.right;
-        Vector3 rootUp = transform.up;
-        Vector3 rootForward = transform.forward;
-
-        if (upperChest)
+        if (overlay)
         {
-            lastUpperChestDelta = ApplyBoneRotation(upperChest, rootRight, rootUp, rootForward,
-                totalPitch * 0.6f, totalYaw * 0.6f, totalRoll * 0.6f);
-        }
-
-        if (chest)
-        {
-            lastChestDelta = ApplyBoneRotation(chest, rootRight, rootUp, rootForward,
-                totalPitch * 0.4f, totalYaw * 0.4f, totalRoll * 0.4f);
-        }
-
-        if (head)
-        {
-            lastHeadDelta = ApplyBoneRotation(head, rootRight, rootUp, rootForward,
-                -totalPitch * headStabilization, -totalYaw * headStabilization, -totalRoll * (headStabilization * 0.5f));
-        }
-
-        if (rightUpperArm)
-        {
-            lastRightArmDelta = ApplyBoneRotation(rightUpperArm, rootRight, rootUp, rootForward,
-                totalPitch * 0.35f, totalYaw * 0.15f, totalRoll * 0.25f);
-        }
-
-        if (leftUpperArm)
-        {
-            lastLeftArmDelta = ApplyBoneRotation(leftUpperArm, rootRight, rootUp, rootForward,
-                totalPitch * 0.30f, totalYaw * 0.15f, totalRoll * 0.20f);
+            overlay.AddRotation(upperChest, totalPitch * 0.6f, totalYaw * 0.6f, totalRoll * 0.6f);
+            overlay.AddRotation(chest, totalPitch * 0.4f, totalYaw * 0.4f, totalRoll * 0.4f);
+            overlay.AddRotation(head, -totalPitch * headStabilization, -totalYaw * headStabilization,
+                -totalRoll * (headStabilization * 0.5f));
+            overlay.AddRotation(rightUpperArm, totalPitch * 0.35f, totalYaw * 0.15f, totalRoll * 0.25f);
+            overlay.AddRotation(leftUpperArm, totalPitch * 0.30f, totalYaw * 0.15f, totalRoll * 0.20f);
         }
 
         if (weapon && weapon.gameObject.activeInHierarchy)
         {
             lastWeaponPosDelta = weaponRecoilDirInHand * weaponKick;
             weapon.localPosition += lastWeaponPosDelta;
+            hasAppliedWeaponPose = true;
         }
         else
         {
             lastWeaponPosDelta = Vector3.zero;
+            hasAppliedWeaponPose = false;
         }
-
-        hasAppliedPose = true;
     }
 
     static float SampleSignedNoise(float x, float y) => (Mathf.PerlinNoise(x, y) - 0.5f) * 2f;
 
-    static Quaternion ApplyBoneRotation(Transform bone, Vector3 rootRight, Vector3 rootUp, Vector3 rootForward,
-        float pitchDeg, float yawDeg, float rollDeg)
-    {
-        Vector3 localPitch = bone.InverseTransformDirection(rootRight);
-        Vector3 localYaw   = bone.InverseTransformDirection(rootUp);
-        Vector3 localRoll  = bone.InverseTransformDirection(rootForward);
-
-        // Negative rotation around root.right pitches forward-aiming torso/barrel upward.
-        Quaternion delta = Quaternion.AngleAxis(-pitchDeg, localPitch)
-                         * Quaternion.AngleAxis(yawDeg, localYaw)
-                         * Quaternion.AngleAxis(rollDeg, localRoll);
-
-        bone.localRotation *= delta;
-        return delta;
-    }
-
     void ResetAndRevert()
     {
-        RevertAppliedPose();
+        RevertWeaponPose();
+        overlay?.RevertNow();
         ResetState();
         if (hasShotSpeedParam && animator)
             animator.SetFloat(ShotSpeedHash, 1f);
@@ -296,23 +255,12 @@ public sealed class ShotMotionNoise : MonoBehaviour
         speedImpulse = 0f;
     }
 
-    void RevertAppliedPose()
+    void RevertWeaponPose()
     {
-        if (!hasAppliedPose) return;
+        if (!hasAppliedWeaponPose) return;
 
-        if (upperChest) upperChest.localRotation *= Quaternion.Inverse(lastUpperChestDelta);
-        if (chest) chest.localRotation *= Quaternion.Inverse(lastChestDelta);
-        if (head) head.localRotation *= Quaternion.Inverse(lastHeadDelta);
-        if (rightUpperArm) rightUpperArm.localRotation *= Quaternion.Inverse(lastRightArmDelta);
-        if (leftUpperArm) leftUpperArm.localRotation *= Quaternion.Inverse(lastLeftArmDelta);
         if (weapon) weapon.localPosition -= lastWeaponPosDelta;
-
-        lastChestDelta = Quaternion.identity;
-        lastUpperChestDelta = Quaternion.identity;
-        lastHeadDelta = Quaternion.identity;
-        lastRightArmDelta = Quaternion.identity;
-        lastLeftArmDelta = Quaternion.identity;
         lastWeaponPosDelta = Vector3.zero;
-        hasAppliedPose = false;
+        hasAppliedWeaponPose = false;
     }
 }

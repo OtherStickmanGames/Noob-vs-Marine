@@ -261,6 +261,23 @@ public class ChunkDrawDistanceTests
         Assert.AreEqual(initialTier, controller.ActiveTier);
     }
 
+    [Test]
+    public void AutoAdaptation_LetsBudgetSlowDownOnlyAtTheLowestTier()
+    {
+        ChunkDrawDistanceSettings.SaveMode((int)ChunkDrawDistanceMode.Auto);
+        using var controller = new ChunkDrawDistanceController(null, manageShadowDistance: false);
+        Assert.IsFalse(controller.MayDropTier, "The map is still loading");
+
+        controller.NotifyWorldReady();
+        for (int i = 0; i < 600 && controller.ActiveTier > (int)ChunkDrawDistanceMode.Near; i++)
+        {
+            Assert.IsTrue(controller.MayDropTier);
+            controller.TickAdaptation(1f / 30f, isWorldReady: true, isGameplayActive: true);
+        }
+        Assert.AreEqual((int)ChunkDrawDistanceMode.Near, controller.ActiveTier);
+        Assert.IsFalse(controller.MayDropTier);
+    }
+
     static Chunck CreateTestChunk(Transform parent, Vector3Int key, int size, Mesh mesh, byte blockId)
     {
         var go = new GameObject($"Chunk_{key.x}_{key.y}_{key.z}");

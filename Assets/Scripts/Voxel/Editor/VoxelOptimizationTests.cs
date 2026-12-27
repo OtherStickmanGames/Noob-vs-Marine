@@ -943,11 +943,71 @@ public class VoxelOptimizationTests
             new[] { new FrameWork("TestOther", () => false) });
 
         int installed = CountSubsystems(UnityEngine.LowLevel.PlayerLoop.GetCurrentPlayerLoop());
-        Assert.AreEqual(before + 3, installed, "FrameBudget.Install should register exactly 3 PlayerLoop hooks");
+        Assert.AreEqual(before + 5, installed, "FrameBudget.Install should register exactly 5 PlayerLoop hooks");
 
         FrameBudget.Uninstall();
         int after = CountSubsystems(UnityEngine.LowLevel.PlayerLoop.GetCurrentPlayerLoop());
-        Assert.AreEqual(before, after, "FrameBudget.Uninstall should remove all 3 hooks cleanly");
+        Assert.AreEqual(before, after, "FrameBudget.Uninstall should remove all hooks cleanly");
+    }
+
+    // One second of frames whose own length, without deferred work, is gameMs.
+    static void RunBudgetSecond(double gameMs)
+    {
+        var update = typeof(FrameBudget).GetMethod("UpdateTarget",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+        for (int i = 0; i < 51; i++)
+            update.Invoke(null, new object[] { gameMs, .02f });
+    }
+
+    [Test]
+    public void FrameBudget_AcceptsThirtyFpsOnlyAfterQualityHasNothingLeftToDrop()
+    {
+        FrameBudget.Install(null, null);
+        try
+        {
+            Assert.AreEqual(FrameBudget.FastTargetMs, FrameBudget.TargetMs);
+
+            FrameBudget.QualityMayDrop = true;
+            RunBudgetSecond(25);
+            Assert.AreEqual(FrameBudget.FastTargetMs, FrameBudget.TargetMs, "Quality goes down first");
+
+            FrameBudget.QualityMayDrop = false;
+            RunBudgetSecond(25);
+            Assert.AreEqual(FrameBudget.SlowTargetMs, FrameBudget.TargetMs);
+            RunBudgetSecond(15);
+            Assert.AreEqual(FrameBudget.SlowTargetMs, FrameBudget.TargetMs, "Between the thresholds the target must not flap");
+            RunBudgetSecond(8);
+            Assert.AreEqual(FrameBudget.FastTargetMs, FrameBudget.TargetMs);
+
+            var update = typeof(FrameBudget).GetMethod("UpdateTarget",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            update.Invoke(null, new object[] { 900.0, .02f });
+            RunBudgetSecond(8);
+            Assert.AreEqual(FrameBudget.FastTargetMs, FrameBudget.TargetMs, "One hitch must not change the target");
+
+            FrameBudget.Loading = true;
+            RunBudgetSecond(8);
+            Assert.AreEqual(FrameBudget.LoadingTargetMs, FrameBudget.TargetMs);
+            FrameBudget.Loading = false;
+            RunBudgetSecond(8);
+            Assert.AreEqual(FrameBudget.FastTargetMs, FrameBudget.TargetMs);
+        }
+        finally
+        {
+            FrameBudget.Uninstall();
+        }
+    }
+
+    // frame, main thread, deferred part of it, vsync, expected game frame
+    [TestCase(16.7, 14, 9, true, 16.7, TestName = "GameFrame_FilledWithinSixtyFps_IsUnchanged")]
+    [TestCase(33.3, 30, 18, true, 16.667, TestName = "GameFrame_StretchedByDeferredWork_CountsAsSixtyFps")]
+    [TestCase(33.3, 30, 10, true, 33.3, TestName = "GameFrame_SlowWithoutDeferredWork_StaysSlow")]
+    [TestCase(30, 30, 10, false, 20, TestName = "GameFrame_WithoutVsync_DropsOnlyDeferredTime")]
+    [TestCase(33.3, 10, 2, true, 33.3, TestName = "GameFrame_LimitedByGpu_StaysSlow")]
+    [TestCase(50, 28, 18, true, 50, TestName = "GameFrame_LimitedByGpuWhileFilled_StaysSlow")]
+    public void FrameBudget_GameFrameExcludesOnlyDeferredStretch(double frame, double main, double deferred, bool vsync, double expected)
+    {
+        Assert.AreEqual(expected, FrameBudget.GameFrameMs(frame, main, deferred, vsync), .01);
     }
 
     [Test]

@@ -22,10 +22,6 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
     public const float landThresold = 0.11f;
     public const float smallRockThresold = 0.8f;
 
-    [Header("Optimization")]
-    [Min(1f)] public float startupFrameBudgetMs = 14f;
-    [Min(1f)] public float runtimeFrameBudgetMs = 16.6f;
-
     [Header("Structural Integrity")]
     public bool enableStructuralIntegrity = true;
     public VoxelStructuralSettings structuralSettings = VoxelStructuralSettings.Default;
@@ -108,10 +104,10 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
 
     private void Update()
     {
-        FrameBudget.RunPriorityWorks();
         structuralIntegrity?.Tick();
         if (worldReady) Detail?.Schedule(GetActiveCamera());
-        chunkDrawDistance?.TickAdaptation(Time.unscaledDeltaTime, worldReady, GameManager.Single == null || GameManager.Single.mapGenerated);
+        chunkDrawDistance?.TickAdaptation(FrameBudget.GameDeltaTime, worldReady, GameManager.Single == null || GameManager.Single.mapGenerated);
+        FrameBudget.QualityMayDrop = chunkDrawDistance != null && chunkDrawDistance.MayDropTier;
     }
 
     private void LateUpdate()
@@ -265,7 +261,6 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
             new FrameWork("FoliageBuildChunks", BuildFoliagePack)
         };
 
-        FrameBudget.TargetMs = startupFrameBudgetMs;
         FrameBudget.Install(priorityWorks, otherWorks);
     }
 
@@ -655,7 +650,7 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
 
         CompletePendingStartupBake();
         worldReady = true;
-        FrameBudget.TargetMs = runtimeFrameBudgetMs;
+        FrameBudget.Loading = false;
 
         MapTerrainStyle resolvedStyle = ResolveTerrainStyle(activeMapData);
         if (VoxelFoliageLayer.SupportsStyle(resolvedStyle))

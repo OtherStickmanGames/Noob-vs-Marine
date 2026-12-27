@@ -124,7 +124,7 @@ internal sealed class PhysicsDetail : System.IDisposable
     public void Schedule(Camera view)
     {
         if (!view || Time.timeScale <= 0 || pending) return;
-        Observe(Time.unscaledDeltaTime, (float)FrameBudget.PhysicsMs, FrameBudget.PhysicsSteps);
+        Observe(FrameBudget.GameDeltaTime, (float)FrameBudget.PhysicsMs, FrameBudget.PhysicsSteps);
         if (Time.time < nextCheck) return;
         nextCheck = Time.time + .065f;
         using var marker = Gather.Auto();
@@ -134,7 +134,7 @@ internal sealed class PhysicsDetail : System.IDisposable
         for (int i = actors.Count - 1; i >= 0; i--)
         {
             var a = actors[i];
-            if (!a || !a.IsStun) { actors.RemoveAt(i); continue; }
+            if (!a || !a.IsRagdolled) { actors.RemoveAt(i); continue; }
             // Let launch forces reach all original limbs before grouping them.
             if (!a.isActiveAndEnabled || Time.time - a.lastLaunch < .13f) continue;
             frameActors.Add(a);
@@ -193,7 +193,7 @@ internal sealed class PhysicsDetail : System.IDisposable
             int index = (cursor + i) % total;
             var actor = frameActors[index];
             var s = samples[index];
-            if (!actor || !actor.IsStun || !actor.isActiveAndEnabled || Time.time - actor.lastLaunch < .13f) continue;
+            if (!actor || !actor.IsRagdolled || !actor.isActiveAndEnabled || Time.time - actor.lastLaunch < .13f) continue;
             if (s.tier == s.bodies)
             {
                 if (pass == 0 && actor.IsAnig && s.distanceSq > 35 * 35 && Time.time - actor.lastLaunch > .8f)
