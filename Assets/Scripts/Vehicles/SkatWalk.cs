@@ -1,4 +1,5 @@
 using Unity.Collections;
+using Unity.Mathematics;
 using Unity.Profiling;
 using UnityEngine;
 
@@ -15,8 +16,24 @@ namespace Legacy.Vehicles
         static readonly ProfilerMarker ValidateMarker = new("Skat.Walk.Validate");
         static readonly ProfilerMarker SampleFloorsMarker = new("Skat.Walk.SampleFloors");
 
+        internal readonly struct Step
+        {
+            public readonly RouteState State;
+            public readonly Vector2 Direction;
+            public readonly float Limit;
+            public readonly bool Jump;
+
+            public Step(RouteState state, Vector2 direction = default, float limit = float.PositiveInfinity, bool jump = false)
+            {
+                State = state;
+                Direction = direction;
+                Limit = limit;
+                Jump = jump;
+            }
+        }
+
         SurfaceNavigator search;
-        Vector3 offset, door;
+        Vector3 offset, door, hullAnchor;
         NavBody body;
         int revision, attempts;
         bool crossing, opposite;
@@ -30,18 +47,29 @@ namespace Legacy.Vehicles
             crossing = opposite = false;
         }
 
-        bool Begin(SkatCraft craft, Character actor, MoveComponent motor, SurfaceNavigator world, Vector3 feet)
+        bool Begin(VehicleSeat seat, Character actor, in NavBody navBody, SurfaceNavigator world, Vector3 feet)
         {
-            if (++attempts > 5 || !motor.HasFooting) return false;
-            var hull = craft.transform;
-            var near = craft.Driver.EntryPoint(feet);
-            var far = craft.Driver.EntryPoint(2f * hull.position - near);
+            if (++attempts > 5) return false;
+            var hull = seat.transform;
+            if (!seat.TryGetApproachDoors(actor, feet, out var near, out var far))
+            {
+                near = seat.EntryPoint(feet);
+                far = seat.EntryPoint(2f * hull.position - near);
+            }
             if (opposite && near == far) return false;
             door = opposite ? far : near;
+            hullAnchor = hull.position;
+            body = navBody;
             var side = Vector3.ProjectOnPlane(hull.right, Vector3.up).normalized;
             var goal = door + side * (2f * Mathf.Sign(Vector3.Dot(door - hull.position, side)));
             goal.y = Mathf.Round(door.y);
-            if (!SkatCompanion.ClearApproach(actor, motor, door, goal)) return false;
+            float range = 1.5f;
+            if (!SkatCompanion.ClearApproach(actor, body, door, goal))
+            {
+                goal = door;
+                goal.y = Mathf.Round(door.y);
+                range = 1.2f;
+            }
 
             using var sample = BuildWindowMarker.Auto();
             var field = world.field;
@@ -84,47 +112,93 @@ namespace Legacy.Vehicles
             }
             using (SampleFloorsMarker.Auto())
                 search.Sample(0, search.field.floors.Length);
+            Vector3 localGoal = goal - offset;
+            if (!TrySnapFloor(search.field, ref localGoal))
+            {
+                localGoal = door - offset;
+                if (!TrySnapFloor(search.field, ref localGoal))
+                {
+                    search.Dispose();
+                    search = null;
+                    return false;
+                }
+                door = localGoal + offset;
+                range = 1.2f;
+            }
             var costs = Pathfinder.Single.Settings.Costs((int)RouteStyle.Direct);
             costs.jump = Mathf.Max(18f, costs.jump);
             search.Begin(new RouteQuery
             {
-                start = feet - offset, target = goal - offset, body = body, range = 1.5f, costs = costs
+                start = feet - offset, target = localGoal, body = body, range = range, costs = costs
             }, (int)actor.team);
             return true;
         }
 
-        RouteState Retry(MoveComponent motor, bool tryOther = false)
+        static bool TrySnapFloor(in SurfaceField field, ref Vector3 p, float maxOffset = 2.5f)
         {
-            motor.Brake();
+            int2 cell = field.NearestCell(p);
+            if (!field.Inside(cell)) return false;
+            ulong floors = field.floors[field.Index(cell.x, cell.y)];
+            int bestY = -1;
+            float bestDiff = maxOffset + .01f;
+            for (int y = 0; y < 63; y++)
+            {
+                if ((floors & (1UL << y)) == 0) continue;
+                float diff = Mathf.Abs(y - p.y);
+                if (diff < bestDiff) { bestDiff = diff; bestY = y; }
+            }
+            if (bestY < 0) return false;
+            p.y = bestY;
+            return true;
+        }
+
+        Step Retry(bool tryOther = false)
+        {
             search?.Dispose();
             search = null;
             crossing = false;
-            if (tryOther && opposite) return RouteState.Unreachable;
+            if (tryOther && opposite) return new Step(RouteState.Unreachable);
             if (tryOther) opposite = true;
-            return attempts >= 5 ? RouteState.Unreachable : RouteState.Running;
+            return new Step(attempts >= 5 ? RouteState.Unreachable : RouteState.Running);
         }
 
         public RouteState Approach(SkatCraft craft, Character actor, MoveComponent motor, out Vector3 entry)
         {
+            var navBody = PathfinderAgent.BodyFor(actor.characterController, motor);
+            var step = Approach(craft.Driver, actor, navBody, motor.HasFooting, motor.CanJump, out entry);
+            motor.Jump = step.Jump;
+            if (step.State != RouteState.Running || step.Direction == Vector2.zero)
+                motor.Brake();
+            else
+            {
+                motor.MoveLimit = step.Limit;
+                motor.Movenment = step.Direction;
+            }
+            return step.State;
+        }
+
+        internal Step Approach(VehicleSeat seat, Character actor, in NavBody navBody, bool hasFooting, bool canJump, out Vector3 entry)
+        {
             entry = default;
-            motor.Jump = false;
             var planner = Pathfinder.Single;
-            if (!planner || !planner.Ready || (!motor.HasFooting && !crossing)) return RouteState.Unreachable;
+            if (!planner || !planner.Ready || !seat)
+                return new Step(RouteState.Unreachable);
+            if (!hasFooting && !crossing)
+                return new Step(RouteState.Running);
             using var sample = ApproachMarker.Auto();
             var world = planner.Navigator;
             var controller = actor.characterController;
-            body = PathfinderAgent.BodyFor(controller, motor);
             var feet = actor.transform.position;
-            feet.y = Mathf.Round(feet.y + controller.center.y * actor.transform.lossyScale.y - body.height * .5f);
-            if (search == null && !Begin(craft, actor, motor, world, feet)) return Retry(motor, true);
-            if ((craft.Driver.EntryPoint(door) - door).sqrMagnitude > 1f) return RouteState.Unreachable;
+            feet.y = Mathf.Round(feet.y + controller.center.y * actor.transform.lossyScale.y - navBody.height * .5f);
+            if (search == null && !Begin(seat, actor, navBody, world, feet)) return Retry(true);
+            if (!seat.HasApproachHold || (seat.transform.position - hullAnchor).sqrMagnitude > 1f)
+                return new Step(RouteState.Unreachable);
             if (search.State != RouteState.Found)
             {
-                motor.Brake();
                 using var advance = AdvanceMarker.Auto();
                 var state = search.Advance(40);
-                if (state == RouteState.Unreachable) return Retry(motor, true);
-                if (state != RouteState.Found) return RouteState.Running;
+                if (state == RouteState.Unreachable) return Retry(true);
+                if (state != RouteState.Found) return new Step(RouteState.Running);
                 // RouteSearchJob returns points from goal to start. Translate
                 // once, then follow and revalidate them against the LIVE field.
                 var result = search.job.result;
@@ -140,13 +214,13 @@ namespace Legacy.Vehicles
 
             var route = search.job.result;
             if (crossing && world.Revision != revision && !world.field.Supported(route[route.Length - 1].position))
-                return RouteState.Unreachable;
-            if (crossing && motor.HasFooting && Time.time > launched + .2f)
+                return new Step(RouteState.Unreachable);
+            if (crossing && hasFooting && Time.time > launched + .2f)
             {
                 crossing = false;
                 lastProgress = Time.time;
                 var landing = route[route.Length - 1];
-                if (!world.field.Walk(feet, landing.position, body)) return Retry(motor);
+                if (!world.field.Walk(feet, landing.position, body)) return Retry();
                 landing.arrival = Passage.Walk;
                 route[route.Length - 1] = landing;
             }
@@ -154,7 +228,7 @@ namespace Legacy.Vehicles
             {
                 using var validate = ValidateMarker.Auto();
                 if (world.Validate(route.AsArray(), feet, body, revision, true, false).length == 0)
-                    return Retry(motor);
+                    return Retry();
                 revision = world.Revision;
             }
 
@@ -170,42 +244,39 @@ namespace Legacy.Vehicles
                     remaining = float.PositiveInfinity;
                     continue;
                 }
+                bool jumpNow = false;
                 if (!crossing)
                 {
                     if (distance < remaining - .2f) { remaining = distance; lastProgress = Time.time; }
-                    if (Time.time - lastProgress > 1.25f) return Retry(motor);
+                    if (Time.time - lastProgress > 1.25f) return Retry();
                     if (next.arrival == Passage.Walk)
                     {
-                        if (!SkatCompanion.ClearApproach(actor, motor, point)) return Retry(motor);
+                        if (!SkatCompanion.ClearApproach(actor, body, point)) return Retry();
                     }
                     else
                     {
                         float delay = 0;
                         if (next.arrival == Passage.Jump)
                         {
-                            if (!motor.CanJump) { motor.Brake(); return RouteState.Running; }
+                            if (!canJump) return new Step(RouteState.Running);
                             delay = world.field.JumpDelay(feet, point, body);
-                            if (delay < 0) return Retry(motor);
-                            motor.Jump = true;
+                            if (delay < 0) return Retry();
+                            jumpNow = true;
                         }
-                        else if (world.field.Transition(feet, point, body) != Passage.Drop) return Retry(motor);
+                        else if (world.field.Transition(feet, point, body) != Passage.Drop) return Retry();
                         crossing = true;
                         launched = Time.time;
                         verticalUntil = Time.time + delay;
                     }
                 }
-                if ((crossing && Time.time < verticalUntil) || distance < .06f) motor.Brake();
-                else
-                {
-                    motor.MoveLimit = distance;
-                    motor.Movenment = new Vector2(delta.x, delta.z).normalized;
-                }
-                return RouteState.Running;
+                if ((crossing && Time.time < verticalUntil) || distance < .06f)
+                    return new Step(RouteState.Running, jump: jumpNow);
+                return new Step(RouteState.Running, new Vector2(delta.x, delta.z).normalized, distance, jumpNow);
             }
 
-            if (!SkatCompanion.ClearApproach(actor, motor, door)) return Retry(motor, true);
+            if (!SkatCompanion.ClearApproach(actor, body, door)) return Retry(true);
             entry = door;
-            return RouteState.Found;
+            return new Step(RouteState.Found);
         }
     }
 }

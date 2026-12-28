@@ -7,6 +7,18 @@ using TMPro;
 
 public class UI : MonoBehaviour
 {
+    public static event System.Action OnTeamSelectOpened;
+    public static event System.Action OnWaitWorldStarted;
+    public static event System.Action OnPlayAgainClicked;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetAnalyticsEvents()
+    {
+        OnTeamSelectOpened = null;
+        OnWaitWorldStarted = null;
+        OnPlayAgainClicked = null;
+    }
+
     [SerializeField] GameObject chooseTeamView;
     [SerializeField] GameObject teamProgress;
     [SerializeField] GameObject chooseTeamHeader;
@@ -61,6 +73,7 @@ public class UI : MonoBehaviour
         var targetAnniged = GameManager.Single.needAnniged;
         playerTeamCounter.SetText($"{targetAnniged}");
         enemyTeamCounter.SetText($"{targetAnniged}");
+        OnTeamSelectOpened?.Invoke();
 
     }
 
@@ -75,6 +88,7 @@ public class UI : MonoBehaviour
             return;
 
         playAgainTriggered = true;
+        OnPlayAgainClicked?.Invoke();
         if (btnPlayAgain != null)
             btnPlayAgain.interactable = false;
 
@@ -109,6 +123,7 @@ public class UI : MonoBehaviour
         {
             waitWorldGenerate.SetActive(true);
             Legacy.Voxel.FrameBudget.Loading = true;
+            OnWaitWorldStarted?.Invoke();
         }
     }
 

@@ -33,12 +33,20 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
     internal PhysicsDetail Detail { get; private set; }
 
     public Action worldCreated;
+    public event Action MapInitialized;
     public event Action<int, int, int> BlockRemoved;
     public int MapWidth => worldRule.mapWidth;
     public int MapDepth => worldRule.mapHeight;
     public VoxelFoliageLayer FoliageLayer => foliageLayer;
     public VoxelStructuralIntegritySystem StructuralIntegrity => structuralIntegrity;
     public ChunkDrawDistanceController DrawDistanceController => chunkDrawDistance;
+    public int ActiveMapIndex => activeMapIndex;
+    public string ActiveMapName => activeMapData != null ? activeMapData.name : string.Empty;
+    public MapTerrainStyle ActiveTerrainStyle => ResolveTerrainStyle(activeMapData);
+    public int ActiveVehiclesPerTeam => activeMapData != null ? activeMapData.vehiclesPerTeam : 0;
+    public float GenerationStartRealtime { get; private set; }
+    public float LastGenerationDurationMs { get; private set; }
+    public bool IsMapInitialized { get; private set; }
 
     int VoxelStructuralIntegritySystem.IWorldHost.ChunkSize => size;
     int VoxelStructuralIntegritySystem.IWorldHost.MapWidth => worldRule.mapWidth;
@@ -195,6 +203,9 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
 
     public void Init()
     {
+        GenerationStartRealtime = Time.realtimeSinceStartup;
+        LastGenerationDurationMs = 0f;
+        IsMapInitialized = false;
         Legacy.Vehicles.SkatFleet.Shutdown();
         CompletePendingStartupBake();
         DisposeNativeResources();
@@ -298,6 +309,8 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
         if (GameManager.Single != null)
             GameManager.Single.SetSpawnPoints(mapData.spawnTeamOne, mapData.spawnTeamTwo);
 
+        IsMapInitialized = true;
+        MapInitialized?.Invoke();
         return true;
     }
 
@@ -652,6 +665,7 @@ public sealed class WorldGeneratorInit : MonoBehaviour, ChunkMeshQueue.IOwner, V
 
         CompletePendingStartupBake();
         worldReady = true;
+        LastGenerationDurationMs = Mathf.Max(0f, (Time.realtimeSinceStartup - GenerationStartRealtime) * 1000f);
         FrameBudget.Loading = false;
 
         MapTerrainStyle resolvedStyle = ResolveTerrainStyle(activeMapData);

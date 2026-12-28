@@ -1,3 +1,4 @@
+using TMPro;
 using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.UI;
@@ -22,18 +23,18 @@ namespace Legacy.Vehicles
         static readonly Color32 Lost = new Color32(255, 104, 86, 255);
         static readonly Color32 Track = new Color32(54, 77, 94, 255);
         static readonly Color32 Ink = new Color32(10, 24, 37, 255);
-        readonly Text[] labels = new Text[4], values = new Text[4];
+        readonly TextMeshProUGUI[] labels = new TextMeshProUGUI[4], values = new TextMeshProUGUI[4];
         readonly Color32[] inks = new Color32[4];
         readonly float[] levels = new float[4];
         readonly Color32[] pods = new Color32[4];
-        Text title, status;
+        TextMeshProUGUI title, status;
         SkatVoxels body;
         int revision = -1;
         bool russian;
         Color32 state;
         static string T(string ru, string en) => Language.Rus ? ru : en;
 
-        public static SkatConditionHud Create(Transform parent, Font font)
+        public static SkatConditionHud Create(Transform parent, TMP_FontAsset font)
         {
             using var sample = CreateMarker.Auto();
             var panel = new GameObject("Skat condition", typeof(RectTransform), typeof(SkatConditionHud));
@@ -56,21 +57,23 @@ namespace Legacy.Vehicles
             return hud;
         }
 
-        Text Label(string id, Font font, float x, float y, float w, int size, Color32 tint, bool right)
+        TextMeshProUGUI Label(string id, TMP_FontAsset font, float x, float y, float w, int size, Color32 tint, bool right)
         {
-            var go = new GameObject(id, typeof(RectTransform), typeof(Text));
+            var go = new GameObject(id, typeof(RectTransform), typeof(TextMeshProUGUI));
             go.transform.SetParent(transform, false);
-            var t = go.GetComponent<Text>();
+            var t = go.GetComponent<TextMeshProUGUI>();
             var r = t.rectTransform;
             r.pivot = r.anchorMin = r.anchorMax = new Vector2(0, 1);
             r.anchoredPosition = new Vector2(x, -y);
             r.sizeDelta = new Vector2(w, 32);
             t.raycastTarget = false;
+            t.richText = false;
             t.font = font;
             t.fontSize = size;
-            t.fontStyle = right || size > 20 ? FontStyle.Bold : FontStyle.Normal;
+            t.fontStyle = FontStyles.Normal;
             t.color = tint;
-            t.alignment = right ? TextAnchor.MiddleRight : TextAnchor.MiddleLeft;
+            t.alignment = right ? TextAlignmentOptions.MidlineRight : TextAlignmentOptions.MidlineLeft;
+            t.textWrappingMode = TextWrappingModes.NoWrap;
             return t;
         }
 

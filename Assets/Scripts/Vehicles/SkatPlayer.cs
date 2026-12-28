@@ -1,5 +1,6 @@
 using Cinemachine;
 using StarterAssets;
+using TMPro;
 using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.UI;
@@ -29,14 +30,33 @@ namespace Legacy.Vehicles
         bool aiming;
         float callUntil, nextCall;
         float emergencyAt;
+        const float CloseRangeSq = 36f;
+        const float ApproachRangeSq = 12f * 12f;
+
+        readonly SkatWalk approachWalk = new SkatWalk();
+        SkatCraft approachCraft;
+        VehicleSeat approachSeat;
+        ThirdPersonController approachController;
+        NavBody approachBody;
+        Vector3 approachDoor, approachCorner;
+        bool approachDetour, approachUseWalk;
+        float approachStartedAt, approachLastProgress, approachBestDist, approachDeadline;
+        Vector2 approachInitialMove;
+        bool approachMoveReleased, approachWasJump;
+
         string notice;
-        Text label;
+        TextMeshProUGUI label;
         SkatConditionHud condition;
         readonly RaycastHit[] sights = new RaycastHit[32];
         static string T(string russian, string english) => Language.Rus ? russian : english;
 
         void OnEnable() => CinemachineCore.CameraUpdatedEvent.AddListener(AfterCamera);
-        void OnDisable() => CinemachineCore.CameraUpdatedEvent.RemoveListener(AfterCamera);
+        void OnDisable()
+        {
+            CinemachineCore.CameraUpdatedEvent.RemoveListener(AfterCamera);
+            CancelApproach();
+        }
+        void OnDestroy() => CancelApproach();
 
         void Start()
         {
@@ -65,17 +85,23 @@ namespace Legacy.Vehicles
             var r = background.rectTransform;
             r.anchorMin = r.anchorMax = new Vector2(.5f,.115f);
             r.sizeDelta = new Vector2(780,74);
-            var text = new GameObject("Interaction", typeof(RectTransform), typeof(Text));
+            var font = Resources.Load<TMP_FontAsset>("Fonts & Materials/Roboto-Bold SDF");
+            if (!font) throw new MissingReferenceException("Missing TMP font: Fonts & Materials/Roboto-Bold SDF");
+            var text = new GameObject("Interaction", typeof(RectTransform), typeof(TextMeshProUGUI));
             text.transform.SetParent(r, false);
-            label = text.GetComponent<Text>();
+            label = text.GetComponent<TextMeshProUGUI>();
             label.raycastTarget = false;
-            label.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            label.richText = false;
+            label.font = font;
             label.fontSize = 24;
-            label.alignment = TextAnchor.MiddleCenter;
+            label.fontStyle = FontStyles.Normal;
+            label.color = Color.white;
+            label.alignment = TextAlignmentOptions.Center;
+            label.textWrappingMode = TextWrappingModes.Normal;
             label.rectTransform.anchorMin = Vector2.zero;
             label.rectTransform.anchorMax = Vector2.one;
             label.rectTransform.sizeDelta = new Vector2(-16,0);
-            condition = SkatConditionHud.Create(hud.transform, label.font);
+            condition = SkatConditionHud.Create(hud.transform, font);
             bar.SetActive(false);
         }
 
@@ -104,6 +130,7 @@ namespace Legacy.Vehicles
                 ? actual.Body : null);
             if (!actor || actor.IsAnig || actor.IsStun || game.GameComplete)
             {
+                CancelApproach();
                 if (craft) craft.Steer(Vector2.zero);
                 seat = null;
                 craft = null;
@@ -114,6 +141,7 @@ namespace Legacy.Vehicles
             }
             if (SkatCraft.InputBlocked)
             {
+                CancelApproach();
                 if (craft) craft.Steer(Vector2.zero);
                 Show(null);
                 nextLabel = 0;
@@ -122,6 +150,7 @@ namespace Legacy.Vehicles
 
             if (actual != seat)
             {
+                if (actual) CancelApproach();
                 if (craft) craft.Steer(Vector2.zero);
                 seat = actual;
                 craft = actual ? actual.GetComponent<SkatCraft>() : null;
@@ -242,27 +271,117 @@ namespace Legacy.Vehicles
         {
             bool driverKey = Input.GetKeyDown(KeyCode.E);
             bool operatorKey = Input.GetKeyDown(KeyCode.F);
+            if (approachCraft)
+            {
+                if (driverKey || operatorKey)
+                {
+                    var requested = driverKey ? approachCraft.Driver : approachCraft.Operator;
+                    if (requested == approachSeat)
+                    {
+                        if (Time.time - approachStartedAt > .25f)
+                        {
+                            CancelApproach();
+                            Show(null);
+                            return;
+                        }
+                    }
+                    else if (requested && TryBeginSeatAction(actor, approachCraft, requested,
+                        requested.IsDriver && approachCraft.Pilot.CanYield(actor)))
+                    {
+                        if (!approachCraft) return;
+                    }
+                }
+                if (approachCraft)
+                {
+                    TickApproach(actor);
+                    return;
+                }
+            }
+
             if (!driverKey && !operatorKey && Time.time < nextLabel) return;
             using var sample = OnFootMarker.Auto();
             Vector3 from = actor.transform.position;
+            SkatCraft near = FindVehicle(actor, CloseRangeSq, false, out float best, out Entry driver, out Entry station, out bool canYield);
+
+            if (driverKey || operatorKey)
+            {
+                var target = near;
+                if (!target)
+                    target = FindVehicle(actor, ApproachRangeSq, true, out _, out _, out _, out canYield);
+                if (target)
+                {
+                    var choice = driverKey ? target.Driver : target.Operator;
+                    if (TryBeginSeatAction(actor, target, choice, choice.IsDriver && canYield)) return;
+                }
+            }
+
+            if (!near)
+            {
+                nextLabel = Time.time + .1f;
+                Show(Time.time < noticeUntil ? notice : null);
+                return;
+            }
+            if (Time.time < nextLabel) return;
+            nextLabel = Time.time + .1f;
+            if (Time.time < noticeUntil) { Show(notice); return; }
+            if (!near.Body.CanDrive && !near.Body.CanOperate)
+            {
+                Show(T("СКАТ    ·    Остов", "SKAT    ·    Wreck"));
+                return;
+            }
+            string stuck = near.Stuck ? T("Застрял    ·    ", "Stuck    ·    ") : "";
+            // Show both keys before takeoff. The grab window can be shorter than a jump.
+            if (canYield)
+                Show(T("E    Попросить водителя уступить место", "E    Ask the driver to step out") +
+                    "\n" + SeatHint(near, actor, near.Operator, station, false));
+            else if (driver == Entry.TooLow && station == Entry.TooLow)
+                Show((near.Stuck ? stuck + T("Подпрыгните у борта", "Jump beside the hull") : EntryHint(driver, true)) +
+                    T("\nВ прыжке    E   Водитель    ·    F   Оператор",
+                    "\nWhile jumping    E   Driver    ·    F   Gunner"));
+            else if (driver == station && driver != Entry.Walk && driver != Entry.Climb && driver != Entry.Damaged &&
+                !CanShowApproachHint(near, actor, near.Driver, driver))
+                Show((near.Stuck ? stuck : T("СКАТ    ·    ", "SKAT    ·    ")) + EntryHint(driver, true));
+            else
+                Show(stuck + SeatHint(near, actor, near.Driver, driver, true) + "\n" +
+                    SeatHint(near, actor, near.Operator, station, false));
+        }
+
+        SkatCraft FindVehicle(Character actor, float maxRangeSq, bool requireLook,
+            out float best, out Entry driver, out Entry station, out bool canYield)
+        {
+            Vector3 from = actor.transform.position;
+            var cam = GameManager.Single ? GameManager.Single.MainCamera : null;
+            Vector3 camPos = cam ? cam.transform.position : from;
+            Vector3 camForward = cam ? cam.transform.forward : actor.transform.forward;
+
             SkatCraft near = null;
-            float best = 20f * 20f;
-            bool available = false, canYield = false;
-            Entry driver = Entry.Unavailable, station = Entry.Unavailable;
+            best = float.PositiveInfinity;
+            bool available = false;
+            canYield = false;
+            driver = Entry.Unavailable;
+            station = Entry.Unavailable;
+
             for (int i = 0; i < SkatFleet.Count; i++)
             {
                 var vehicle = SkatFleet.At(i);
                 if (!vehicle || !vehicle.isActiveAndEnabled) continue;
                 float sq = (vehicle.transform.position - from).sqrMagnitude;
-                if (sq >= 20f * 20f || (available && sq >= best)) continue;
-                if (sq > 36f && (vehicle.Stuck || vehicle.Occupied || vehicle.Motor.Speed > 1.5f ||
-                    (!vehicle.Body.CanDrive && !vehicle.Body.CanOperate))) continue;
+                if (sq > maxRangeSq || (available && sq >= best)) continue;
+                if (requireLook)
+                {
+                    if (vehicle.Stuck || vehicle.Occupied || vehicle.Motor.Speed > 1.5f ||
+                        (!vehicle.Body.CanDrive && !vehicle.Body.CanOperate)) continue;
+                    Vector3 toVehicle = vehicle.transform.position - camPos;
+                    if (toVehicle.sqrMagnitude > .01f && Vector3.Dot(camForward, toVehicle.normalized) < .35f)
+                        continue;
+                }
                 // Two vehicles may have stopped side by side. Prefer an accessible
                 // seat to a closer blocked hull. Use the same selection for input.
-                var front = sq <= 36f ? vehicle.Driver.CheckEntry(actor) : Entry.Unavailable;
-                var rear = sq <= 36f ? vehicle.Operator.CheckEntry(actor) : Entry.Unavailable;
-                bool takeOver = sq <= 36f && vehicle.Pilot.CanYield(actor);
-                bool canUse = takeOver || CanEnter(front) || CanEnter(rear);
+                var front = vehicle.Driver.CheckEntry(actor);
+                var rear = vehicle.Operator.CheckEntry(actor);
+                bool takeOver = vehicle.Pilot.CanYield(actor);
+                bool canUse = takeOver || CanEnter(front) || CanEnter(rear) ||
+                    (requireLook && (vehicle.CanBoard(actor, vehicle.Driver) || vehicle.CanBoard(actor, vehicle.Operator)));
                 if ((available && !canUse) || (available == canUse && sq >= best)) continue;
                 near = vehicle;
                 best = sq;
@@ -271,100 +390,334 @@ namespace Legacy.Vehicles
                 station = rear;
                 canYield = takeOver;
             }
-            if (!near)
+            return near;
+        }
+
+        bool TryBeginSeatAction(Character actor, SkatCraft targetCraft, VehicleSeat targetSeat, bool yieldSeat)
+        {
+            if (!targetCraft || !targetSeat) return false;
+            if (yieldSeat)
             {
-                nextLabel = Time.time + .1f;
-                var home = NearestDepot(actor.team, from);
-                if (home)
+                targetCraft.Pilot.YieldSeat();
+                StartApproach(actor, targetCraft, targetSeat);
+                Message(T("Водитель уступает место", "Driver giving up the seat"));
+                return true;
+            }
+            if (targetSeat.TryEnter(actor, out var reason))
+            {
+                CancelApproach();
+                Show(null);
+                return true;
+            }
+            if (CanStartApproach(actor, targetCraft, targetSeat, reason) && StartApproach(actor, targetCraft, targetSeat))
+                return true;
+            if (reason == Entry.Unavailable) Message(EntryHint(reason, targetSeat.IsDriver));
+            else nextLabel = 0;
+            return false;
+        }
+
+        static bool CanStartApproach(Character actor, SkatCraft targetCraft, VehicleSeat targetSeat, Entry reason)
+        {
+            if (!actor || !targetCraft || !targetSeat || !targetSeat.HasApproachHold || targetCraft.Motor.Speed > 1.5f)
+                return false;
+            if (targetSeat.IsDriver ? !targetCraft.Body.CanDrive : !targetCraft.Body.CanOperate)
+                return false;
+            if (reason == Entry.Occupied)
+                return targetSeat.IsDriver && (targetSeat.Exiting || targetCraft.Pilot.Leaving);
+            if (!targetCraft.CanBoard(actor, targetSeat))
+                return false;
+            if (CanApproachReason(reason))
+                return true;
+            if (reason == Entry.TooLow || reason == Entry.TooHigh)
+            {
+                if (!targetSeat.TryGetApproachDoors(actor, actor.transform.position, out var primary, out var secondary))
+                    return false;
+                Vector3 delta = primary - actor.transform.position;
+                delta.y = 0f;
+                return delta.sqrMagnitude > 2.4f * 2.4f || (secondary - primary).sqrMagnitude > 1f;
+            }
+            return false;
+        }
+
+        bool StartApproach(Character actor, SkatCraft targetCraft, VehicleSeat targetSeat)
+        {
+            if (!actor.TryGetComponent(out ThirdPersonController ctrl) || !ctrl.enabled) return false;
+            var body = PlayerBody(actor, ctrl);
+            if (!targetSeat.TryGetApproachDoors(actor, actor.transform.position, out var primary, out var secondary))
+                return false;
+
+            bool useWalk = false;
+            bool detour = false;
+            Vector3 door = primary;
+            Vector3 corner = default;
+            if (!TryDirectOrCorner(actor, body, targetCraft.transform, primary, out detour, out corner))
+            {
+                if ((secondary - primary).sqrMagnitude > .25f &&
+                    TryDirectOrCorner(actor, body, targetCraft.transform, secondary, out detour, out corner))
                 {
-                    var guide = home.Pilot.DepotGuide(from);
-                    var relative = GameManager.Single.MainCamera.transform.InverseTransformPoint(guide);
-                    string side = relative.z < 0 ? T("позади", "behind") :
-                        Mathf.Abs(relative.x) < 6 ? T("впереди", "ahead") :
-                        relative.x < 0 ? T("слева", "left") : T("справа", "right");
-                    string title = guide == home.Pilot.Home ? T("Стоянка «Ската» ", "Skat parking ") :
-                        T("К «Скату» через тоннель ", "Skat tunnel entrance ");
-                    Show(title + side + "    ·    " + Mathf.CeilToInt(Vector3.Distance(from, guide)) + T(" бл.", " b"));
+                    door = secondary;
                 }
-                else Show(null);
+                else
+                {
+                    if (!Pathfinder.Single || !Pathfinder.Single.Ready) return false;
+                    useWalk = true;
+                }
+            }
+
+            CancelApproach();
+            approachCraft = targetCraft;
+            approachSeat = targetSeat;
+            approachController = ctrl;
+            approachBody = body;
+            approachDoor = door;
+            approachCorner = corner;
+            approachDetour = detour;
+            approachUseWalk = useWalk;
+            approachStartedAt = approachLastProgress = Time.time;
+            approachDeadline = Time.time + 10f;
+            approachBestDist = Vector3.Distance(actor.transform.position, door);
+            approachInitialMove = inputs ? inputs.move : Vector2.zero;
+            approachMoveReleased = approachInitialMove.sqrMagnitude < .01f;
+            approachWasJump = inputs && inputs.jump;
+            noticeUntil = 0;
+            nextLabel = 0;
+            return true;
+        }
+
+        static bool TryDirectOrCorner(Character actor, in NavBody body, Transform hull, Vector3 door, out bool detour, out Vector3 corner)
+        {
+            detour = false;
+            corner = default;
+            if (SkatCompanion.ClearApproach(actor, body, door))
+                return true;
+            float side = Mathf.Sign(hull.InverseTransformPoint(door).x);
+            float end = Mathf.Sign(hull.InverseTransformPoint(actor.transform.position).z);
+            float bestLen = float.PositiveInfinity;
+            bool found = false;
+            for (int i = 0; i < 2; i++)
+            {
+                float zSign = i == 0 ? end : -end;
+                var via = hull.TransformPoint(side * 3f, -.5f, zSign * 4.25f);
+                via.y = Mathf.Round(actor.transform.position.y);
+                float len = Vector3.Distance(actor.transform.position, via) + Vector3.Distance(via, door);
+                if (len >= bestLen) continue;
+                if (!SkatCompanion.ClearApproach(actor, body, via) ||
+                    !SkatCompanion.ClearApproach(actor, body, door, via)) continue;
+                bestLen = len;
+                corner = via;
+                found = true;
+            }
+            detour = found;
+            return found;
+        }
+
+        void TickApproach(Character actor)
+        {
+            if (!approachCraft || !approachCraft.isActiveAndEnabled || !approachSeat || !approachController ||
+                !approachController.enabled || !approachSeat.HasApproachHold || approachCraft.Motor.Speed > 1.5f)
+            {
+                var failedCraft = approachCraft;
+                var failedSeat = approachSeat;
+                CancelApproach();
+                if (failedCraft && failedCraft.Motor.Speed > 1.5f)
+                    Message(EntryHint(Entry.Moving, failedSeat && failedSeat.IsDriver));
+                else
+                    Show(null);
                 return;
             }
-            var choice = best > 36 ? null : driverKey ? near.Driver : operatorKey ? near.Operator : null;
-            if (choice)
+
+            if (WasApproachInterrupted(actor))
             {
-                if (choice.IsDriver && canYield)
+                CancelApproach();
+                Show(null);
+                return;
+            }
+
+            if (approachSeat.IsDriver && approachCraft.Pilot.CanYield(actor))
+                approachCraft.Pilot.YieldSeat();
+
+            var check = approachSeat.CheckEntry(actor);
+            if (check == Entry.Walk || (check == Entry.Climb && (actor.transform.position - approachDoor).sqrMagnitude <= 1.6f * 1.6f))
+            {
+                var target = approachSeat;
+                CancelApproach();
+                if (target.TryEnter(actor))
                 {
-                    near.Pilot.YieldSeat();
-                    Message(T("Водитель уступает место", "Driver giving up the seat"));
+                    Show(null);
                     return;
                 }
-                if (choice.TryEnter(actor, out var reason)) { Show(null); return; }
-                // Do not leave stale advice over a valid grab during a short jump.
-                if (reason == Entry.Unavailable) Message(EntryHint(reason, choice.IsDriver));
-                else nextLabel = 0;
             }
-            if (Time.time < nextLabel) return;
-            nextLabel = Time.time + .1f;
-            if (Time.time < noticeUntil) { Show(notice); return; }
-            if (!near.Body.CanDrive && !near.Body.CanOperate)
+
+            bool driverYielding = approachSeat.IsDriver && (approachSeat.Exiting || approachCraft.Pilot.Leaving);
+            if (approachSeat.Occupant && !driverYielding)
             {
-                Show(best < 36 ? T("СКАТ    ·    Остов", "SKAT    ·    Wreck") : null);
+                bool isDriver = approachSeat.IsDriver;
+                CancelApproach();
+                Message(EntryHint(Entry.Occupied, isDriver));
                 return;
             }
-            if (best <= 36f)
+            if (!driverYielding && !approachCraft.CanBoard(actor, approachSeat))
             {
-                string stuck = near.Stuck ? T("Застрял    ·    ", "Stuck    ·    ") : "";
-                // Show both keys before takeoff. The grab window can be shorter than a jump.
-                if (canYield)
-                    Show(T("E    Попросить водителя уступить место", "E    Ask the driver to step out") +
-                        "\n" + SeatHint(station, false));
-                else if (driver == Entry.TooLow && station == Entry.TooLow)
-                    Show((near.Stuck ? stuck + T("Подпрыгните у борта", "Jump beside the hull") : EntryHint(driver, true)) +
-                        T("\nВ прыжке    E   Водитель    ·    F   Оператор",
-                        "\nWhile jumping    E   Driver    ·    F   Gunner"));
-                else if (driver == station && driver != Entry.Walk && driver != Entry.Climb && driver != Entry.Damaged)
-                    Show((near.Stuck ? stuck : T("СКАТ    ·    ", "SKAT    ·    ")) + EntryHint(driver, true));
+                bool isDriver = approachSeat.IsDriver;
+                CancelApproach();
+                Message(EntryHint(check, isDriver));
+                return;
+            }
+            if (Time.time >= approachDeadline)
+            {
+                CancelApproach();
+                Message(T("Не удалось подойти к месту", "Cannot reach the seat"));
+                return;
+            }
+
+            if (!approachUseWalk)
+            {
+                Vector3 waypoint = approachDetour ? approachCorner : approachDoor;
+                if (!SkatCompanion.ClearApproach(actor, approachBody, waypoint))
+                {
+                    approachUseWalk = true;
+                    approachWalk.Reset();
+                }
                 else
-                    Show(stuck + SeatHint(driver, true) + "\n" + SeatHint(station, false));
-                return;
+                {
+                    Vector3 delta = waypoint - actor.transform.position;
+                    delta.y = 0f;
+                    float dist = delta.magnitude;
+                    if (approachDetour && dist <= .65f)
+                    {
+                        approachDetour = false;
+                        waypoint = approachDoor;
+                        delta = waypoint - actor.transform.position;
+                        delta.y = 0f;
+                        dist = delta.magnitude;
+                    }
+                    if (!approachDetour && dist <= .55f)
+                        approachController.SetAutoMove(Vector2.zero, false, false, 0f);
+                    else if (dist > .06f)
+                        approachController.SetAutoMove(new Vector2(delta.x, delta.z).normalized, true, false, dist);
+                    else
+                        approachController.SetAutoMove(Vector2.zero, false, false, 0f);
+                }
             }
-            if (near.Occupied || near.Motor.Speed > 1.5f) { Show(null); return; }
-            var local = GameManager.Single.MainCamera.transform.InverseTransformPoint(near.transform.position);
-            string arrow = local.x < 0 ? " < " : " > ";
-            Show(T("СКАТ", "SKAT") + arrow + Mathf.CeilToInt(Mathf.Sqrt(best)) +
-                T(" бл.    Подойдите к борту", " b    Approach from the side"));
+
+            if (approachUseWalk)
+            {
+                var step = approachWalk.Approach(approachSeat, actor, approachBody,
+                    approachController.Grounded, approachController.CanAutoJump, out var entry);
+                if (step.State == RouteState.Unreachable)
+                {
+                    CancelApproach();
+                    Message(T("Не удалось подойти к месту", "Cannot reach the seat"));
+                    return;
+                }
+                if (step.State == RouteState.Found)
+                {
+                    approachDoor = entry;
+                    approachController.SetAutoMove(Vector2.zero, false, false, 0f);
+                }
+                else if (step.Direction == Vector2.zero)
+                {
+                    approachController.SetAutoMove(Vector2.zero, false, false, 0f);
+                }
+                else
+                {
+                    approachController.SetAutoMove(step.Direction, true, step.Jump, step.Limit);
+                }
+            }
+
+            float remaining = Vector3.Distance(actor.transform.position, approachDoor);
+            if (remaining < approachBestDist - .2f || (driverYielding && remaining <= 1.2f))
+            {
+                approachBestDist = remaining;
+                approachLastProgress = Time.time;
+            }
+            else if (Time.time - approachLastProgress > 1.8f)
+            {
+                if (!approachUseWalk)
+                {
+                    approachUseWalk = true;
+                    approachWalk.Reset();
+                    approachLastProgress = Time.time;
+                }
+                else
+                {
+                    CancelApproach();
+                    Message(T("Не удалось подойти к месту", "Cannot reach the seat"));
+                    return;
+                }
+            }
+
+            if (Time.time < noticeUntil) { Show(notice); return; }
+            string cancelKey = approachSeat.IsDriver ? "E" : "F";
+            if (driverYielding)
+                Show(T("Водитель уступает место    ·    WASD / E   Отмена", "Driver stepping out    ·    WASD / E   Cancel"));
+            else
+                Show((approachSeat.IsDriver
+                    ? T("Подход к месту водителя", "Approaching driver seat")
+                    : T("Подход к месту оператора", "Approaching gunner seat")) +
+                    T($"    ·    WASD / {cancelKey}   Отмена", $"    ·    WASD / {cancelKey}   Cancel"));
+        }
+
+        bool WasApproachInterrupted(Character actor)
+        {
+            Vector2 move = inputs ? inputs.move : Vector2.zero;
+            if (!approachMoveReleased)
+            {
+                if (move.sqrMagnitude < .01f) approachMoveReleased = true;
+                else if (Vector2.Dot(move.normalized, approachInitialMove.normalized) < .5f) return true;
+            }
+            else if (move.sqrMagnitude >= .01f)
+            {
+                return true;
+            }
+            bool jump = inputs && inputs.jump;
+            if (!approachWasJump && jump) return true;
+            if (!jump) approachWasJump = false;
+            return (inputs && inputs.shoting) || actor.grenkaThrowing || Input.GetMouseButtonDown(1);
+        }
+
+        void CancelApproach()
+        {
+            approachWalk.Reset();
+            if (approachController) approachController.ClearAutoMove();
+            approachCraft = null;
+            approachSeat = null;
+            approachController = null;
+        }
+
+        static NavBody PlayerBody(Character actor, ThirdPersonController ctrl)
+        {
+            var cc = actor.characterController;
+            var scale = actor.transform.lossyScale;
+            return new NavBody
+            {
+                radius = cc.radius * Mathf.Max(scale.x, scale.z),
+                height = cc.height * scale.y,
+                step = cc.stepOffset,
+                speed = ctrl.SprintSpeed,
+                gravity = Mathf.Abs(ctrl.Gravity),
+                jumpHeight = ctrl.JumpHeight
+            };
         }
 
         static bool CanEnter(Entry entry) => entry == Entry.Walk || entry == Entry.Climb;
 
-        static SkatCraft NearestDepot(Character.Team team, Vector3 from)
-        {
-            SkatCraft nearest = null;
-            float best = float.PositiveInfinity;
-            for (int i = 0; i < SkatFleet.Count; i++)
-            {
-                var vehicle = SkatFleet.At(i);
-                if (!vehicle || !vehicle.isActiveAndEnabled || vehicle.Team != team || !vehicle.Pilot.Remote ||
-                    vehicle.Stuck || vehicle.Occupied || !vehicle.Body.CanDrive || !vehicle.Driver.Available ||
-                    vehicle.Motor.Speed > 1.5f) continue;
-                var pilot = vehicle.Pilot;
-                if ((vehicle.transform.position - pilot.Home).sqrMagnitude > 12 * 12) continue;
-                float zone = Mathf.Max(74f, Vector3.Distance(pilot.Home, pilot.InfantrySpawn) + 6f);
-                if ((from - pilot.InfantrySpawn).sqrMagnitude > zone * zone) continue;
-                float sq = (vehicle.transform.position - from).sqrMagnitude;
-                if (sq >= best) continue;
-                best = sq;
-                nearest = vehicle;
-            }
-            return nearest;
-        }
+        static bool CanApproachReason(Entry entry) =>
+            entry == Entry.TooFar || entry == Entry.OtherSide || entry == Entry.JumpCloser || entry == Entry.Obstructed;
 
-        static string SeatHint(Entry entry, bool driver)
+        static bool CanShowApproachHint(SkatCraft craft, Character actor, VehicleSeat s, Entry entry) =>
+            CanApproachReason(entry) && craft && s && s.HasApproachHold &&
+            (s.IsDriver ? craft.Body.CanDrive : craft.Body.CanOperate) &&
+            craft.Motor.Speed <= 1.5f && craft.CanBoard(actor, s);
+
+        static string SeatHint(SkatCraft craft, Character actor, VehicleSeat s, Entry entry, bool driver)
         {
             var name = driver ? T("Водитель", "Driver") : T("Оператор", "Gunner");
             if (entry == Entry.Walk || entry == Entry.Climb)
                 return (driver ? "E    " : "F    ") + name + "    ·    " +
                     (entry == Entry.Climb ? T("Подтянуться", "Climb aboard") : T("Сесть", "Board"));
+            if (CanShowApproachHint(craft, actor, s, entry))
+                return (driver ? "E    " : "F    ") + name + "    ·    " + T("Подойти и сесть", "Walk & board");
             return name + "    ·    " + EntryHint(entry, driver);
         }
 

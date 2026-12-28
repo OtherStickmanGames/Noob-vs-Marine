@@ -107,11 +107,36 @@ namespace StarterAssets
         private StarterAssetsInputs _input;
         internal StarterAssetsInputs Controls => _input;
         private bool _resumingOnFoot;
+        private bool autoMove;
+        private Vector2 autoMoveDir;
+        private float autoMaxDistance;
+        private bool autoSprint;
+        private bool autoJump;
+        internal bool CanAutoJump => Grounded && _jumpTimeoutDelta <= 0f;
         private readonly SmoothStepClimber _stepClimber = new SmoothStepClimber();
         private int GroundAndFragmentMask => GroundLayers.value | (1 << Legacy.Voxel.VoxelFragment.FragmentLayer);
+
+        internal void SetAutoMove(Vector2 worldDirection, bool sprint, bool jump, float maxDistance = float.PositiveInfinity)
+        {
+            autoMove = true;
+            autoMoveDir = worldDirection.sqrMagnitude > 1f ? worldDirection.normalized : worldDirection;
+            autoSprint = sprint;
+            autoJump = jump;
+            autoMaxDistance = maxDistance;
+        }
+
+        internal void ClearAutoMove()
+        {
+            autoMove = false;
+            autoMoveDir = Vector2.zero;
+            autoJump = false;
+            autoMaxDistance = float.PositiveInfinity;
+        }
+
         internal void ResumeView(Vector3 angles)
         {
             // Boarding can interrupt a jump. Do not replay it on dismount.
+            ClearAutoMove();
             _verticalVelocity = _speed = _animationBlend = 0;
             _resumingOnFoot = true;
             _stepClimber.Reset(_controller);
@@ -181,6 +206,7 @@ namespace StarterAssets
 
         private void OnDisable()
         {
+            ClearAutoMove();
             _stepClimber.Reset(_controller);
             _stepClimber.ClearLastFrameFlag();
         }
@@ -276,14 +302,16 @@ namespace StarterAssets
 
         private void Move()
         {
+            bool hasMoveInput = autoMove ? autoMoveDir.sqrMagnitude > 0.0001f : _input.move != Vector2.zero;
+
             // set target speed based on move speed, sprint speed and if sprint is pressed
-            float targetSpeed = _input.sprint ? SprintSpeed : MoveSpeed;
+            float targetSpeed = (autoMove ? autoSprint : _input.sprint) ? SprintSpeed : MoveSpeed;
 
             // a simplistic acceleration and deceleration designed to be easy to remove, replace, or iterate upon
 
             // note: Vector2's == operator uses approximation so is not floating point error prone, and is cheaper than magnitude
             // if there is no input, set the target speed to 0
-            if (_input.move == Vector2.zero) targetSpeed = 0.0f;
+            if (!hasMoveInput) targetSpeed = 0.0f;
 
             // a reference to the players current horizontal velocity
             // CharacterController retains the last Move velocity while disabled in a seat.
@@ -295,7 +323,7 @@ namespace StarterAssets
             _resumingOnFoot = false;
 
             float speedOffset = 0.1f;
-            float inputMagnitude = _input.analogMovement ? _input.move.magnitude : 1f;
+            float inputMagnitude = autoMove ? (hasMoveInput ? 1f : 0f) : (_input.analogMovement ? _input.move.magnitude : 1f);
 
             // accelerate or decelerate to target speed
             if (currentHorizontalSpeed < targetSpeed - speedOffset ||
@@ -317,15 +345,20 @@ namespace StarterAssets
             _animationBlend = Mathf.Lerp(_animationBlend, targetSpeed, Time.deltaTime * SpeedChangeRate);
             if (_animationBlend < 0.01f) _animationBlend = 0f;
 
-            // normalise input direction
-            Vector3 inputDirection = new Vector3(_input.move.x, 0.0f, _input.move.y).normalized;
-
-            // note: Vector2's != operator uses approximation so is not floating point error prone, and is cheaper than magnitude
             // if there is a move input rotate player when the player is moving
-            if (_input.move != Vector2.zero)
+            if (hasMoveInput)
             {
-                _targetRotation = Mathf.Atan2(inputDirection.x, inputDirection.z) * Mathf.Rad2Deg +
-                                  _mainCamera.transform.eulerAngles.y;
+                if (autoMove)
+                {
+                    _targetRotation = Mathf.Atan2(autoMoveDir.x, autoMoveDir.y) * Mathf.Rad2Deg;
+                }
+                else
+                {
+                    // normalise input direction
+                    Vector3 inputDirection = new Vector3(_input.move.x, 0.0f, _input.move.y).normalized;
+                    _targetRotation = Mathf.Atan2(inputDirection.x, inputDirection.z) * Mathf.Rad2Deg +
+                                      _mainCamera.transform.eulerAngles.y;
+                }
                 float rotation = Mathf.SmoothDampAngle(transform.eulerAngles.y, _targetRotation, ref _rotationVelocity,
                     RotationSmoothTime);
 
@@ -338,7 +371,6 @@ namespace StarterAssets
 
 
             Vector3 targetDirection = Quaternion.Euler(0.0f, _targetRotation, 0.0f) * Vector3.forward;
-            bool hasMoveInput = _input.move != Vector2.zero;
 
             bool stepping = _stepClimber.UpdateStep(
                 _controller,
@@ -358,7 +390,11 @@ namespace StarterAssets
             else if (_stepClimber.WasSteppingLastFrame && _verticalVelocity <= 0f)
                 _verticalVelocity = -2f;
 
-            Vector3 motion = targetDirection.normalized * (_speed * Time.deltaTime) +
+            float horizontalStep = _speed * Time.deltaTime;
+            if (autoMove && horizontalStep > autoMaxDistance)
+                horizontalStep = Mathf.Max(0f, autoMaxDistance);
+
+            Vector3 motion = targetDirection.normalized * horizontalStep +
                              new Vector3(0.0f, stepping ? stepDeltaY : _verticalVelocity * Time.deltaTime, 0.0f);
 
             // move the player
@@ -395,11 +431,13 @@ namespace StarterAssets
                 }
 
                 // Jump
-                if (_input.jump && _jumpTimeoutDelta <= 0.0f)
+                bool jumpRequested = autoMove ? autoJump : _input.jump;
+                if (jumpRequested && _jumpTimeoutDelta <= 0.0f)
                 {
                     _stepClimber.Reset(_controller);
                     // the square root of H * -2 * G = how much velocity needed to reach desired height
                     _verticalVelocity = Mathf.Sqrt(JumpHeight * -2f * Gravity);
+                    if (autoMove) autoJump = false;
 
                     // update animator if using character
                     if (_hasAnimator)
@@ -434,7 +472,8 @@ namespace StarterAssets
                 }
 
                 // if we are not grounded, do not jump
-                _input.jump = false;
+                if (autoMove) autoJump = false;
+                else _input.jump = false;
             }
 
             // apply gravity over time if under terminal (multiply by delta time twice to linearly speed up over time)

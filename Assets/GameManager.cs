@@ -55,6 +55,9 @@ public class GameManager : MonoBehaviour
     [HideInInspector] public UnityEvent onPlayerAnniged;
     [HideInInspector] public UnityEvent onPlayerTeamWin;
     [HideInInspector] public UnityEvent onEnemyTeamWin;
+    [HideInInspector] public UnityEvent<Player> onPlayerSpawned;
+    [HideInInspector] public UnityEvent<Character, Character> onPlayerDiedWithDamager;
+    [HideInInspector] public UnityEvent<Character, Character> onPlayerKilledEnemy;
 
     FreeFlyCamera freeFlyCamera;
     CinemachineBrain cinemachineBrain;
@@ -178,6 +181,7 @@ public class GameManager : MonoBehaviour
         this.player = player;
 
         SetCursorVisible(false);
+        onPlayerSpawned?.Invoke(player);
     }
 
     internal bool CanRespawnPlayer =>
@@ -215,11 +219,12 @@ public class GameManager : MonoBehaviour
 
         annigedCounter[player.team]++;
         charactersProgressData[player.nickname].anniged++;
-        if (player != damager)
+        if (player != damager && damager != null)
         {
             charactersProgressData[damager.nickname].enemyAnniged++;
         }
 
+        onPlayerDiedWithDamager?.Invoke(player, damager);
         CheckGameComplete();
     }
 
@@ -262,9 +267,11 @@ public class GameManager : MonoBehaviour
 
         charactersProgressData[character.nickname].anniged++;
         print($"Damager {damager.nickname} ### {character.nickname}");
-        if (character != damager)
+        if (character != damager && damager != null)
         {
             charactersProgressData[damager.nickname].enemyAnniged++;
+            if (this.player && damager == this.player.Character)
+                onPlayerKilledEnemy?.Invoke(character, damager);
         }
         annigedCounter[character.team]++;
         CheckGameComplete();

@@ -29,7 +29,6 @@ namespace Legacy.Vehicles
         bool started, departing, leaving;
         bool recovering, triedRecovery, aligning;
         float launchUntil;
-        Vector3 tunnelMouth;
         float availableAt, firstPickAt, waitUntil, arrivedAt, checkAt, progressAt, blockedAt, exitAt, avoidUntil;
         float reverseUntil, nextReverse, orderAt;
 
@@ -37,13 +36,6 @@ namespace Legacy.Vehicles
         public Vector3 Home { get; private set; }
         public Vector3 InfantrySpawn { get; private set; }
         public bool Remote { get; private set; }
-        internal Vector3 DepotGuide(Vector3 from)
-        {
-            if (tunnelMouth != Vector3.zero && Mathf.Abs(from.z - tunnelMouth.z) > 7f &&
-                Mathf.Abs(from.x - InfantrySpawn.x) < 26f)
-                return tunnelMouth;
-            return Home;
-        }
         public SkatOrder Order => orders?.Current ?? SkatOrder.None;
         public int OrdersIssued => orders?.Issued ?? 0;
         public int PlanCount { get; private set; }
@@ -52,6 +44,7 @@ namespace Legacy.Vehicles
         public Vector3 NextPoint => route.Count > 0 ? route[next] : transform.position;
         internal bool Recruiting => recruit != null && recruit.Candidate;
         internal bool Driving => driver && craft.Driver.Occupant == driver;
+        internal bool Leaving => leaving;
         internal bool Braking { get; private set; }
 
         internal void Initialize(SkatCraft vehicle)
@@ -68,10 +61,6 @@ namespace Legacy.Vehicles
             Home = home;
             Remote = arena.Remote;
             InfantrySpawn = arena.Spawn;
-            tunnelMouth = Remote && arena.Style == Legacy.Voxel.MapTerrainStyle.NoVariantsGorge
-                ? new Vector3(Home.x < InfantrySpawn.x ? 228 : 272, InfantrySpawn.y,
-                    InfantrySpawn.z < Legacy.Voxel.NoVariantsGorgeTerrain.ArenaCenterZ ? 97 : 421)
-                : Vector3.zero;
             orders = new SkatOrders(craft, arena);
             Destination = orders.Goal;
         }

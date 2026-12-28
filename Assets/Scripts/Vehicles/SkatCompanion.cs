@@ -20,6 +20,14 @@ namespace Legacy.Vehicles
         int hull;
         float health, deadline, bestDistance, lastProgress, blockedSince;
 
+        public static event System.Action<SkatCraft> OnPlayerCalledCompanion;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            OnPlayerCalledCompanion = null;
+        }
+
         public bool Approaching => recruit;
 
         public void Initialize(SkatCraft vehicle) => craft = vehicle;
@@ -58,6 +66,8 @@ namespace Legacy.Vehicles
             hull = craft.Body.Remaining;
             lastProgress = Time.time;
             deadline = Time.time + 8f;
+            if (driver == game.player.Character)
+                OnPlayerCalledCompanion?.Invoke(craft);
             return true;
         }
 
@@ -69,10 +79,15 @@ namespace Legacy.Vehicles
 
         internal static bool ClearApproach(Character actor, MoveComponent movement, Vector3 entry, Vector3? from = null)
         {
+            if (!actor || !actor.characterController || !movement) return false;
+            return ClearApproach(actor, PathfinderAgent.BodyFor(actor.characterController, movement), entry, from);
+        }
+
+        internal static bool ClearApproach(Character actor, in NavBody body, Vector3 entry, Vector3? from = null)
+        {
             var planner = Pathfinder.Single;
-            if (!planner || !planner.Ready) return false;
+            if (!planner || !planner.Ready || !actor || !actor.characterController) return false;
             var controller = actor.characterController;
-            var body = PathfinderAgent.BodyFor(controller, movement);
             var feet = from ?? actor.transform.position;
             if (!from.HasValue)
                 feet.y = Mathf.Round(feet.y + controller.center.y * actor.transform.lossyScale.y - body.height * .5f);

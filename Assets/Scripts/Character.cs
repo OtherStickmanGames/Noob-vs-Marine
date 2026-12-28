@@ -76,8 +76,10 @@ public class Character : MonoBehaviour
     public Action<bool> onStunChange;
     public Action<Character, Character> onAnnig;
     public Action onShot;
+    public Action onGrenadeThrow;
     public UnityEvent onDisappear;
     public UnityEvent onGroundCollision;
+    public CharacterDeathInfo LastDeathInfo { get; private set; }
 
     private float _rotationVelocity;
 
@@ -141,6 +143,7 @@ public class Character : MonoBehaviour
 
             CharacterDeathInfo deathInfo = health.LastDamageInfo;
             health.LastDamageInfo = default;
+            LastDeathInfo = deathInfo;
 
             var seat = Legacy.Vehicles.VehicleSeat.For(this);
             bool wasInVehicle = seat != null;
@@ -220,6 +223,7 @@ public class Character : MonoBehaviour
             Vector3 weaponPos = RightHandBone ? RightHandBone.position : transform.position;
             Vector3 baseVelocity = CaptureWeaponBaseVelocity(seat, weaponPos);
 
+            LastDeathInfo = CharacterDeathInfo.FromFallOutOfWorld();
             EventsHolder.characterAnniged?.Invoke(this);
 
             TryDropWeapon(
@@ -481,6 +485,7 @@ public class Character : MonoBehaviour
         }
 
         Invoke(nameof(FinishGrenadeThrow), 1f);
+        onGrenadeThrow?.Invoke();
     }
 
     void FinishGrenadeThrow() => grenkaThrowing = false;

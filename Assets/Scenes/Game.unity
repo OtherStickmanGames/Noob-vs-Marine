@@ -1889,8 +1889,6 @@ MonoBehaviour:
   heightWalls: 50
   chunkCount: 32
   size: 16
-  startupFrameBudgetMs: 14
-  runtimeFrameBudgetMs: 16.6
   enableStructuralIntegrity: 1
   structuralSettings:
     frameBudgetMs: 2
@@ -5738,6 +5736,15 @@ MonoBehaviour:
   onEnemyTeamWin:
     m_PersistentCalls:
       m_Calls: []
+  onPlayerSpawned:
+    m_PersistentCalls:
+      m_Calls: []
+  onPlayerDiedWithDamager:
+    m_PersistentCalls:
+      m_Calls: []
+  onPlayerKilledEnemy:
+    m_PersistentCalls:
+      m_Calls: []
 --- !u!4 &917179930
 Transform:
   m_ObjectHideFlags: 0
@@ -6086,6 +6093,74 @@ Transform:
     type: 3}
   m_PrefabInstance: {fileID: 974414268}
   m_PrefabAsset: {fileID: 0}
+--- !u!1 &987408378
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 987408379}
+  - component: {fileID: 987408380}
+  - component: {fileID: 987408381}
+  m_Layer: 0
+  m_Name: GameAnalytics
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &987408379
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 987408378}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &987408380
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 987408378}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8b168b86c1cad1340b0c74358a322741, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  endpointUrl: https://analytics.devworldofmine.online
+  apiKey: ga_0749d9afaecedf8c2a5fe0a5dce03975df18cf7a
+  appVersionOverride: 
+  batchSize: 25
+  flushIntervalSeconds: 10
+  sessionInactivityTimeoutSeconds: 1800
+  autoTrackSessionEvents: 1
+  autoTrackErrors: 1
+  maxErrorsPerSession: 10
+  autoTrackPerformance: 1
+  trackInEditor: 1
+--- !u!114 &987408381
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 987408378}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: fbb40c1b7163e6e438351089011ce3ec, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
 --- !u!4 &1015375540 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 6127996328263622114, guid: f54c00b2f84ca4d40afa5f06c85e2e34,
@@ -13296,3 +13371,4 @@ SceneRoots:
   - {fileID: 1376052746}
   - {fileID: 1409607176}
   - {fileID: 800167132}
+  - {fileID: 987408379}

@@ -12,6 +12,14 @@ namespace Legacy.Vehicles
         static readonly ProfilerMarker AimMarker = new("Skat.Turret.Aim");
         static readonly ProfilerMarker FireMarker = new("Skat.Turret.Fire");
 
+        public static event System.Action<Character, SkatCraft> OnTurretShotFired;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetAnalyticsEvents()
+        {
+            OnTurretShotFired = null;
+        }
+
         public Character.Team Team { get; private set; }
         public bool Stuck { get; internal set; }
         public SkatVoxels Body { get; private set; }
@@ -166,6 +174,7 @@ namespace Legacy.Vehicles
             effect.transform.up = delta.normalized;
             effect.speed = ShotSpeed;
             effect.Init(delta.normalized, actor, this);
+            OnTurretShotFired?.Invoke(actor, this);
         }
     }
 }

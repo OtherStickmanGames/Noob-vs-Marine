@@ -52,6 +52,15 @@ namespace Legacy.Vehicles
         bool Intact => body && (IsDriver ? body.DriverSeat : body.OperatorSeat);
         float SeatZ => IsDriver ? .90f : -.875f;
 
+        public static event System.Action<VehicleSeat, Character> OnSeatEntered;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetAnalyticsEvents()
+        {
+            Crew.Clear();
+            OnSeatEntered = null;
+        }
+
         public static VehicleSeat For(Character character) =>
             character && Crew.TryGetValue(character, out var seat) ? seat : null;
 
@@ -72,14 +81,60 @@ namespace Legacy.Vehicles
         // Aim at the centre of the cell attached to the upright, mirrored on both sides.
         Vector3 Rail(float sign) => new Vector3(sign * .6875f, 1.1875f, IsDriver ? .4375f : -1.3125f);
         bool HasHold(float sign) => HasStep(sign) || body.SolidAt(Rail(sign));
+        internal bool HasApproachHold => HasHold(-1) || HasHold(1);
         float SideNear(Vector3 from)
         {
             float sign = Mathf.Sign(transform.InverseTransformPoint(from).x);
-            return HasStep(sign) ? sign : -sign;
+            if (HasStep(sign)) return sign;
+            if (HasStep(-sign)) return -sign;
+            return HasHold(sign) ? sign : -sign;
         }
 
         Vector3 Beside(float sign) => transform.TransformPoint(sign * 2.22f, -.5f, SeatZ);
         public Vector3 EntryPoint(Vector3 from) => Beside(SideNear(from));
+
+        internal bool TryGetApproachDoors(Character actor, Vector3 from, out Vector3 primary, out Vector3 secondary)
+        {
+            primary = secondary = default;
+            if (!actor || !actor.characterController || !Intact) return false;
+            float nearSign = Mathf.Sign(transform.InverseTransformPoint(from).x);
+            bool hasPrimary = false, hasSecondary = false;
+            // Prefer walkable sides (step intact) over rail-only sides, and grounded positions over overhangs.
+            for (int pass = 0; pass < 2; pass++)
+            {
+                bool requireStep = pass == 0;
+                for (int i = 0; i < 2; i++)
+                {
+                    float sign = i == 0 ? nearSign : -nearSign;
+                    bool step = HasStep(sign);
+                    if (requireStep ? !step : (step || !HasHold(sign))) continue;
+                    Vector3 door = Beside(sign);
+                    bool foundLanding = false;
+                    for (int k = 0; k < 3; k++)
+                    {
+                        float offset = k == 0 ? 0f : (k == 1 ? 1.15f : -1.15f);
+                        if (FindLanding(actor, sign, out var local, offset))
+                        {
+                            door = transform.TransformPoint(local);
+                            foundLanding = true;
+                            break;
+                        }
+                    }
+                    if (!foundLanding && Physics.Raycast(door + Vector3.up * 2f, Vector3.down, out var groundHit, 6f, groundMask, QueryTriggerInteraction.Ignore))
+                    {
+                        var controller = actor.characterController;
+                        float halfH = controller.height * actor.transform.lossyScale.y * .5f;
+                        float centerY = controller.center.y * actor.transform.lossyScale.y;
+                        door.y = groundHit.point.y + .04f + halfH - centerY;
+                    }
+                    if (!hasPrimary) { primary = door; hasPrimary = true; }
+                    else if (!hasSecondary && (door - primary).sqrMagnitude > .25f) { secondary = door; hasSecondary = true; }
+                }
+            }
+            if (!hasPrimary) return false;
+            if (!hasSecondary) secondary = primary;
+            return true;
+        }
 
         // Ground may disappear under a previous exit. Test the whole standing capsule,
         // including nearby characters, and repeat at the end of the dismount.
@@ -261,6 +316,7 @@ namespace Legacy.Vehicles
                     heldItem.SetActive(false);
                 }
             }
+            OnSeatEntered?.Invoke(this, actor);
             return true;
         }
 

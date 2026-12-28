@@ -57,7 +57,7 @@ public sealed class ShotFeedback : MonoBehaviour
         batch = new ShotMesh(transform);
         fragments = new BlockFragments();
         materials = Resources.Load<BlockImpactSettings>("BlockImpactSettings");
-        impactAudio = new BlockImpactAudio(transform);
+        impactAudio = new BlockImpactAudio(transform, materials);
         fracture = new FractureFeedback(transform);
         skatShotAudio = new SkatShotAudio(transform);
     }
@@ -463,6 +463,7 @@ public sealed class ShotFeedback : MonoBehaviour
     void LateUpdate()
     {
         Adapt();
+        impactAudio.Prepare();
         if (!view) return;
         fracture.Flush(this, materials);
         bool active = count > 0 || flying.Count > 0 || fragments.Count > 0;

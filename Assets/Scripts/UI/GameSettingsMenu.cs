@@ -6,6 +6,16 @@ using UnityEngine.UI;
 
 public sealed class GameSettingsMenu : MonoBehaviour
 {
+    public static event System.Action<bool> OnSettingsMenuToggled;
+    public static event System.Action OnRespawnClicked;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetAnalyticsEvents()
+    {
+        OnSettingsMenuToggled = null;
+        OnRespawnClicked = null;
+    }
+
     private const string ShowFpsKey = "Legacy.Settings.FpsCounter";
 
     [SerializeField] private GameObject panel;
@@ -96,6 +106,7 @@ public sealed class GameSettingsMenu : MonoBehaviour
         RefreshOpenButton();
         if (eventSystem)
             eventSystem.SetSelectedGameObject(fpsToggle.gameObject);
+        OnSettingsMenuToggled?.Invoke(true);
     }
 
     public void Close()
@@ -108,6 +119,7 @@ public sealed class GameSettingsMenu : MonoBehaviour
             pausedGame.SetSettingsMenuOpen(false);
         pausedGame = null;
         RefreshOpenButton();
+        OnSettingsMenuToggled?.Invoke(false);
 
         var eventSystem = EventSystem.current;
         if (eventSystem)
@@ -220,6 +232,7 @@ public sealed class GameSettingsMenu : MonoBehaviour
 
     void Respawn()
     {
+        OnRespawnClicked?.Invoke();
         Close();
         if (GameManager.Single)
             GameManager.Single.RespawnPlayer();
