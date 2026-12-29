@@ -5,6 +5,7 @@ PrefabInstance:
   m_ObjectHideFlags: 0
   serializedVersion: 2
   m_Modification:
+    serializedVersion: 3
     m_TransformParent: {fileID: 0}
     m_Modifications:
     - target: {fileID: 277414687, guid: f54c00b2f84ca4d40afa5f06c85e2e34, type: 3}
@@ -206,16 +207,25 @@ PrefabInstance:
     - {fileID: 5350428061489703386, guid: f54c00b2f84ca4d40afa5f06c85e2e34, type: 3}
     - {fileID: 51644975280768661, guid: f54c00b2f84ca4d40afa5f06c85e2e34, type: 3}
     - {fileID: 347102460906920906, guid: f54c00b2f84ca4d40afa5f06c85e2e34, type: 3}
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 768033791826772796, guid: f54c00b2f84ca4d40afa5f06c85e2e34,
+        type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 723767809808238032}
+    - targetCorrespondingSourceObject: {fileID: 768033791826772796, guid: f54c00b2f84ca4d40afa5f06c85e2e34,
+        type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 4541820048104896970}
+    - targetCorrespondingSourceObject: {fileID: 768033791826772796, guid: f54c00b2f84ca4d40afa5f06c85e2e34,
+        type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 8894588661824414788}
   m_SourcePrefab: {fileID: 100100000, guid: f54c00b2f84ca4d40afa5f06c85e2e34, type: 3}
 --- !u!1 &3661745570970969718 stripped
 GameObject:
   m_CorrespondingSourceObject: {fileID: 768033791826772796, guid: f54c00b2f84ca4d40afa5f06c85e2e34,
-    type: 3}
-  m_PrefabInstance: {fileID: 4069486702199137610}
-  m_PrefabAsset: {fileID: 0}
---- !u!1 &4922966277368696387 stripped
-GameObject:
-  m_CorrespondingSourceObject: {fileID: 8946500883857320713, guid: f54c00b2f84ca4d40afa5f06c85e2e34,
     type: 3}
   m_PrefabInstance: {fileID: 4069486702199137610}
   m_PrefabAsset: {fileID: 0}
@@ -235,19 +245,16 @@ MonoBehaviour:
   SprintSpeed: 10
   RotationSmoothTime: 0.12
   SpeedChangeRate: 10
-  LandingAudioClip: {fileID: 8300000, guid: ff697d3070687ce4583faa0561a145a2, type: 3}
+  LandingAudioClip: {fileID: 8300000, guid: 942421856ed5d334fb1deb0be07a6aa5, type: 3}
   FootstepAudioClips:
-  - {fileID: 8300000, guid: 72f526a6a9890f643a88e85a61c86c8a, type: 3}
-  - {fileID: 8300000, guid: 85016e0f2b01da248b9663dd49a161b0, type: 3}
-  - {fileID: 8300000, guid: 186de84b3207156479abe98f4958fed0, type: 3}
-  - {fileID: 8300000, guid: 1a91fcd19acf1e54bba0945d9f390849, type: 3}
-  - {fileID: 8300000, guid: 14e8a8d2158bec840b56c54f5266e692, type: 3}
-  - {fileID: 8300000, guid: 29841e7d5bbfb5b419c9ad16ca8bc4c1, type: 3}
-  - {fileID: 8300000, guid: dd1af302b8902684d9381de1f2d3a5af, type: 3}
-  - {fileID: 8300000, guid: 67c8b33e424ccdc4486edf538ab91c5a, type: 3}
-  - {fileID: 8300000, guid: 274649b0e221539409070ebf6c18918b, type: 3}
-  - {fileID: 8300000, guid: a3194b8bbc96ef84fab1f98f4b7dae3e, type: 3}
-  FootstepAudioVolume: 0.5
+  - {fileID: 8300000, guid: f7f2b3e28ed6f5e4fa814c13c34c90f6, type: 3}
+  - {fileID: 8300000, guid: 73e01ebc85ef919499388f8e006e40c1, type: 3}
+  - {fileID: 8300000, guid: a046aa58e5616e24c8b471147a8ad20a, type: 3}
+  - {fileID: 8300000, guid: 175d87a720dc7e747a925e338a9f71ef, type: 3}
+  - {fileID: 8300000, guid: 2111f45b32be45249b66c0141526eba1, type: 3}
+  - {fileID: 8300000, guid: 2b8aa800617d10c4e8b7e20dc6747902, type: 3}
+  FootstepAudioVolume: 1
+  FootstepProfile: 2
   JumpHeight: 11.5
   Gravity: -15
   JumpTimeout: 0.5
@@ -278,15 +285,12 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   hip: {fileID: 4922966277368696387}
-  rayLength: 1.5
-  rayOffset: {x: 0, y: -0.1, z: 0}
   target: {fileID: 0}
   character: {fileID: 0}
-  pathfindAvailable: 0
   state: 0
-  path: []
   lifetime: 0
-  zakonchil: 0
+  style: 0
+  habit: 0
 --- !u!114 &8894588661824414788
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -301,3 +305,9 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   maxHeath: 100
   value: 0
+--- !u!1 &4922966277368696387 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 8946500883857320713, guid: f54c00b2f84ca4d40afa5f06c85e2e34,
+    type: 3}
+  m_PrefabInstance: {fileID: 4069486702199137610}
+  m_PrefabAsset: {fileID: 0}

@@ -21,7 +21,8 @@ public class MoveComponent : MonoBehaviour
 
     public AudioClip LandingAudioClip;
     public AudioClip[] FootstepAudioClips;
-    [Range(0, 1)] public float FootstepAudioVolume = 0.5f;
+    [Range(0, 1)] public float FootstepAudioVolume = 1.0f;
+    public FootstepWeight FootstepProfile = FootstepWeight.Auto;
 
     [Space(10)]
     [Tooltip("The height the player can jump")]
@@ -96,6 +97,7 @@ public class MoveComponent : MonoBehaviour
     private const float _threshold = 0.01f;
 
     private bool _hasAnimator;
+    private int _lastFootstepToken;
 
     [Space]
 
@@ -321,21 +323,34 @@ public class MoveComponent : MonoBehaviour
 
     public void OnFootstep(AnimationEvent animationEvent)
     {
-        if (animationEvent.animatorClipInfo.weight > 0.5f)
-        {
-            if (FootstepAudioClips.Length > 0)
-            {
-                var index = Random.Range(0, FootstepAudioClips.Length);
-                AudioSource.PlayClipAtPoint(FootstepAudioClips[index], transform.TransformPoint(_controller.center), FootstepAudioVolume);
-            }
-        }
+        float speedRatio = SprintSpeed > 0.01f ? Mathf.Clamp01(_speed / SprintSpeed) : 1f;
+        FootstepAudio.PlayCharacterStep(
+            animationEvent,
+            this,
+            character,
+            _controller,
+            Grounded,
+            GroundLayers,
+            FootstepAudioVolume,
+            speedRatio,
+            isPlayer: false,
+            FootstepAudioClips,
+            ref _lastFootstepToken,
+            FootstepProfile);
     }
 
     public void OnLand(AnimationEvent animationEvent)
     {
-        if (animationEvent.animatorClipInfo.weight > 0.5f)
-        {
-            AudioSource.PlayClipAtPoint(LandingAudioClip, transform.TransformPoint(_controller.center), FootstepAudioVolume);
-        }
+        FootstepAudio.PlayCharacterLand(
+            animationEvent,
+            this,
+            character,
+            _controller,
+            GroundLayers,
+            FootstepAudioVolume,
+            isPlayer: false,
+            LandingAudioClip,
+            ref _lastFootstepToken,
+            FootstepProfile);
     }
 }

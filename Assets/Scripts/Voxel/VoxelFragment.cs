@@ -440,6 +440,24 @@ namespace Legacy.Voxel
             return hitId;
         }
 
+        /// <summary>
+        /// Returns the voxel block ID at or nearest to a world-space surface contact on this fragment.
+        /// </summary>
+        public byte SampleBlockAtHit(Vector3 worldHitPoint, Vector3 worldHitNormal)
+        {
+            if (!isActive || solidCount <= 0 || !blocks.IsCreated)
+                return 0;
+
+            Vector3 localNormal = transform.InverseTransformDirection(worldHitNormal);
+            if (localNormal.sqrMagnitude > 1e-6f)
+                localNormal.Normalize();
+            else
+                localNormal = Vector3.up;
+
+            Vector3 localHitPoint = transform.InverseTransformPoint(worldHitPoint);
+            return FindNearestSolidAtHit(localHitPoint, localNormal, 2, out _);
+        }
+
         byte FindNearestSolidAtHit(Vector3 localHitPoint, Vector3 localNormal, int searchRadius, out int3 bestCell)
         {
             bestCell = int3.zero;

@@ -27,7 +27,8 @@ namespace StarterAssets
 
         public AudioClip LandingAudioClip;
         public AudioClip[] FootstepAudioClips;
-        [Range(0, 1)] public float FootstepAudioVolume = 0.5f;
+        [Range(0, 1)] public float FootstepAudioVolume = 1.0f;
+        public FootstepWeight FootstepProfile = FootstepWeight.Auto;
 
         [Space(10)]
         [Tooltip("The height the player can jump")]
@@ -114,6 +115,7 @@ namespace StarterAssets
         private bool autoJump;
         internal bool CanAutoJump => Grounded && _jumpTimeoutDelta <= 0f;
         private readonly SmoothStepClimber _stepClimber = new SmoothStepClimber();
+        private int _lastFootstepToken;
         private int GroundAndFragmentMask => GroundLayers.value | (1 << Legacy.Voxel.VoxelFragment.FragmentLayer);
 
         internal void SetAutoMove(Vector2 worldDirection, bool sprint, bool jump, float maxDistance = float.PositiveInfinity)
@@ -506,22 +508,35 @@ namespace StarterAssets
 
         public void OnFootstep(AnimationEvent animationEvent)
         {
-            if (animationEvent.animatorClipInfo.weight > 0.5f)
-            {
-                if (FootstepAudioClips.Length > 0)
-                {
-                    var index = Random.Range(0, FootstepAudioClips.Length);
-                    AudioSource.PlayClipAtPoint(FootstepAudioClips[index], transform.TransformPoint(_controller.center), FootstepAudioVolume);
-                }
-            }
+            float speedRatio = SprintSpeed > 0.01f ? Mathf.Clamp01(_speed / SprintSpeed) : 1f;
+            FootstepAudio.PlayCharacterStep(
+                animationEvent,
+                this,
+                character,
+                _controller,
+                Grounded,
+                GroundAndFragmentMask,
+                FootstepAudioVolume,
+                speedRatio,
+                isPlayer: true,
+                FootstepAudioClips,
+                ref _lastFootstepToken,
+                FootstepProfile);
         }
 
         public void OnLand(AnimationEvent animationEvent)
         {
-            if (animationEvent.animatorClipInfo.weight > 0.5f)
-            {
-                AudioSource.PlayClipAtPoint(LandingAudioClip, transform.TransformPoint(_controller.center), FootstepAudioVolume);
-            }
+            FootstepAudio.PlayCharacterLand(
+                animationEvent,
+                this,
+                character,
+                _controller,
+                GroundAndFragmentMask,
+                FootstepAudioVolume,
+                isPlayer: true,
+                LandingAudioClip,
+                ref _lastFootstepToken,
+                FootstepProfile);
         }
     }
 }
