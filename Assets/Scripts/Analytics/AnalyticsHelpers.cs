@@ -175,6 +175,16 @@ namespace Legacy.Analytics
         public int PlayerDeaths { get; private set; }
         public int VehicleBoards { get; private set; }
 
+        public float DamageTaken { get; private set; }
+        public float HpRegenerated { get; private set; }
+        public int RegenActivations { get; private set; }
+        public int FullHeals { get; private set; }
+
+        public float DamageTakenThisLife { get; private set; }
+        public float HpRegeneratedThisLife { get; private set; }
+        public int RegenActivationsThisLife { get; private set; }
+        public int FullHealsThisLife { get; private set; }
+
         private int _perfFrameCount;
         private double _perfFrameTimeSum;
         private float _perfMinFps = float.MaxValue;
@@ -199,6 +209,14 @@ namespace Legacy.Analytics
             KillsThisLife = 0;
             PlayerDeaths = 0;
             VehicleBoards = 0;
+            DamageTaken = 0f;
+            HpRegenerated = 0f;
+            RegenActivations = 0;
+            FullHeals = 0;
+            DamageTakenThisLife = 0f;
+            HpRegeneratedThisLife = 0f;
+            RegenActivationsThisLife = 0;
+            FullHealsThisLife = 0;
             _perfFrameCount = 0;
             _perfFrameTimeSum = 0d;
             _perfMinFps = float.MaxValue;
@@ -216,6 +234,10 @@ namespace Legacy.Analytics
             WorldLoadMs = Math.Max(0f, worldLoadMs);
             DeathRecordedForCurrentLife = false;
             KillsThisLife = 0;
+            DamageTakenThisLife = 0f;
+            HpRegeneratedThisLife = 0f;
+            RegenActivationsThisLife = 0;
+            FullHealsThisLife = 0;
         }
 
         public void BeginRespawnLife(float realtimeNow)
@@ -223,6 +245,10 @@ namespace Legacy.Analytics
             LifeStartRealtime = realtimeNow;
             DeathRecordedForCurrentLife = false;
             KillsThisLife = 0;
+            DamageTakenThisLife = 0f;
+            HpRegeneratedThisLife = 0f;
+            RegenActivationsThisLife = 0;
+            FullHealsThisLife = 0;
         }
 
         /// <summary>
@@ -275,6 +301,35 @@ namespace Legacy.Analytics
         }
 
         public void RecordVehicleBoard() => VehicleBoards++;
+
+        public void RecordDamage(float amount)
+        {
+            if (amount <= 0f)
+                return;
+
+            DamageTaken += amount;
+            DamageTakenThisLife += amount;
+        }
+
+        public void RecordRegenActivation()
+        {
+            RegenActivations++;
+            RegenActivationsThisLife++;
+        }
+
+        public void RecordHeal(float amount, bool reachedFullHealth)
+        {
+            if (amount <= 0f)
+                return;
+
+            HpRegenerated += amount;
+            HpRegeneratedThisLife += amount;
+            if (reachedFullHealth)
+            {
+                FullHeals++;
+                FullHealsThisLife++;
+            }
+        }
 
         public bool TryMarkMatchEnded()
         {

@@ -5,6 +5,7 @@ PrefabInstance:
   m_ObjectHideFlags: 0
   serializedVersion: 2
   m_Modification:
+    serializedVersion: 3
     m_TransformParent: {fileID: 0}
     m_Modifications:
     - target: {fileID: 186290218744762287, guid: a479d12eb7e416e49ad776935da76c05,
@@ -240,28 +241,39 @@ PrefabInstance:
     m_RemovedComponents:
     - {fileID: 836841109610459258, guid: a479d12eb7e416e49ad776935da76c05, type: 3}
     - {fileID: 4931027522837491894, guid: a479d12eb7e416e49ad776935da76c05, type: 3}
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 429734055901677676, guid: a479d12eb7e416e49ad776935da76c05,
+        type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 159681661}
+    - targetCorrespondingSourceObject: {fileID: 429734055901677676, guid: a479d12eb7e416e49ad776935da76c05,
+        type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 159681662}
+    - targetCorrespondingSourceObject: {fileID: 429734055901677676, guid: a479d12eb7e416e49ad776935da76c05,
+        type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 159681663}
+    - targetCorrespondingSourceObject: {fileID: 429734055901677676, guid: a479d12eb7e416e49ad776935da76c05,
+        type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 159681664}
+    - targetCorrespondingSourceObject: {fileID: 429734055901677676, guid: a479d12eb7e416e49ad776935da76c05,
+        type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 7320474715295431184}
   m_SourcePrefab: {fileID: 100100000, guid: a479d12eb7e416e49ad776935da76c05, type: 3}
---- !u!1 &8766905174118192286 stripped
-GameObject:
-  m_CorrespondingSourceObject: {fileID: 429734055901677676, guid: a479d12eb7e416e49ad776935da76c05,
-    type: 3}
-  m_PrefabInstance: {fileID: 8961306834995584242}
-  m_PrefabAsset: {fileID: 0}
 --- !u!4 &6826026480138971798 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 2514732611929568868, guid: a479d12eb7e416e49ad776935da76c05,
     type: 3}
   m_PrefabInstance: {fileID: 8961306834995584242}
   m_PrefabAsset: {fileID: 0}
---- !u!1 &8766905175810922460 stripped
+--- !u!1 &8766905174118192286 stripped
 GameObject:
-  m_CorrespondingSourceObject: {fileID: 429734055275088686, guid: a479d12eb7e416e49ad776935da76c05,
-    type: 3}
-  m_PrefabInstance: {fileID: 8961306834995584242}
-  m_PrefabAsset: {fileID: 0}
---- !u!4 &8766905176007022167 stripped
-Transform:
-  m_CorrespondingSourceObject: {fileID: 429734055070632613, guid: a479d12eb7e416e49ad776935da76c05,
+  m_CorrespondingSourceObject: {fileID: 429734055901677676, guid: a479d12eb7e416e49ad776935da76c05,
     type: 3}
   m_PrefabInstance: {fileID: 8961306834995584242}
   m_PrefabAsset: {fileID: 0}
@@ -339,6 +351,17 @@ MonoBehaviour:
   GroundLayers:
     serializedVersion: 2
     m_Bits: 513
+  StepClimb:
+    enabled: 1
+    maxStepHeight: 1.08
+    minStepHeight: 0.16
+    checkDistance: 0.24
+    minClimbSpeed: 6.5
+    speedMultiplier: 0.95
+    easeHeight: 0.35
+    minFinishSpeedRatio: 0.45
+    activeStepOffset: 0.04
+    maxBaseStepOffset: 0.3
   CinemachineCameraTarget: {fileID: 8766905175810922460}
   TopClamp: 70
   BottomClamp: -30
@@ -377,3 +400,30 @@ MonoBehaviour:
   m_DefaultActionMap: Player
   m_SplitScreenIndex: -1
   m_Camera: {fileID: 0}
+--- !u!114 &7320474715295431184
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8766905174118192286}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 235fb752e5e30d441b320038e65c1eae, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  delayAfterDamage: 4.5
+  regenPerSecond: 15
+  pauseWhileStunned: 1
+--- !u!1 &8766905175810922460 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 429734055275088686, guid: a479d12eb7e416e49ad776935da76c05,
+    type: 3}
+  m_PrefabInstance: {fileID: 8961306834995584242}
+  m_PrefabAsset: {fileID: 0}
+--- !u!4 &8766905176007022167 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 429734055070632613, guid: a479d12eb7e416e49ad776935da76c05,
+    type: 3}
+  m_PrefabInstance: {fileID: 8961306834995584242}
+  m_PrefabAsset: {fileID: 0}

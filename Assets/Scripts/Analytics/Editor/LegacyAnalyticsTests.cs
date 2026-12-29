@@ -164,6 +164,48 @@ namespace Legacy.Analytics.Tests
         }
 
         [Test]
+        public void MatchTelemetryState_TracksDamageRegenAndResetsPerLife()
+        {
+            var state = new MatchTelemetryState();
+            state.ResetForNewMatch(1);
+            state.BeginMatch("desert_confrontation", 5f, 400f);
+
+            state.RecordDamage(40f);
+            state.RecordDamage(0f);
+            state.RecordRegenActivation();
+            state.RecordHeal(15f, reachedFullHealth: false);
+            state.RecordHeal(25f, reachedFullHealth: true);
+
+            Assert.AreEqual(40f, state.DamageTaken, 0.001f);
+            Assert.AreEqual(40f, state.DamageTakenThisLife, 0.001f);
+            Assert.AreEqual(40f, state.HpRegenerated, 0.001f);
+            Assert.AreEqual(40f, state.HpRegeneratedThisLife, 0.001f);
+            Assert.AreEqual(1, state.RegenActivations);
+            Assert.AreEqual(1, state.RegenActivationsThisLife);
+            Assert.AreEqual(1, state.FullHeals);
+            Assert.AreEqual(1, state.FullHealsThisLife);
+
+            state.BeginRespawnLife(20f);
+            Assert.AreEqual(0f, state.DamageTakenThisLife, 0.001f);
+            Assert.AreEqual(0f, state.HpRegeneratedThisLife, 0.001f);
+            Assert.AreEqual(0, state.RegenActivationsThisLife);
+            Assert.AreEqual(0, state.FullHealsThisLife);
+
+            state.RecordDamage(20f);
+            Assert.AreEqual(60f, state.DamageTaken, 0.001f);
+            Assert.AreEqual(20f, state.DamageTakenThisLife, 0.001f);
+            Assert.AreEqual(40f, state.HpRegenerated, 0.001f);
+            Assert.AreEqual(1, state.RegenActivations);
+            Assert.AreEqual(1, state.FullHeals);
+
+            state.ResetForNewMatch(2);
+            Assert.AreEqual(0f, state.DamageTaken, 0.001f);
+            Assert.AreEqual(0f, state.HpRegenerated, 0.001f);
+            Assert.AreEqual(0, state.RegenActivations);
+            Assert.AreEqual(0, state.FullHeals);
+        }
+
+        [Test]
         public void GameAnalyticsClient_ConfigureAndSetPlayerId_TransitionsCleanly()
         {
             PlayerPrefs.DeleteKey(PlayerIdPrefKey);

@@ -37,6 +37,8 @@ namespace Legacy.Analytics
         private GameManager _boundGame;
         private WorldGeneratorInit _boundWorld;
         private Character _boundPlayerChar;
+        private HealthComponent _boundPlayerHealth;
+        private HealthRegeneration _boundPlayerRegen;
         private bool _globalSubscribed;
         private bool _sceneEventsSubscribed;
 
@@ -229,10 +231,36 @@ namespace Legacy.Analytics
             _boundPlayerChar = character;
             _boundPlayerChar.onShot += HandlePlayerShot;
             _boundPlayerChar.onGrenadeThrow += HandlePlayerGrenadeThrow;
+
+            _boundPlayerHealth = character.GetComponent<HealthComponent>();
+            if (_boundPlayerHealth != null)
+            {
+                _boundPlayerHealth.Damaged += HandlePlayerDamaged;
+                _boundPlayerHealth.Healed += HandlePlayerHealed;
+            }
+
+            _boundPlayerRegen = character.GetComponent<HealthRegeneration>();
+            if (_boundPlayerRegen != null)
+            {
+                _boundPlayerRegen.RegenStarted += HandlePlayerRegenStarted;
+            }
         }
 
         private void UnbindPlayerCharacter()
         {
+            if (_boundPlayerHealth != null)
+            {
+                _boundPlayerHealth.Damaged -= HandlePlayerDamaged;
+                _boundPlayerHealth.Healed -= HandlePlayerHealed;
+                _boundPlayerHealth = null;
+            }
+
+            if (_boundPlayerRegen != null)
+            {
+                _boundPlayerRegen.RegenStarted -= HandlePlayerRegenStarted;
+                _boundPlayerRegen = null;
+            }
+
             if (_boundPlayerChar == null)
                 return;
 
@@ -487,6 +515,33 @@ namespace Legacy.Analytics
             }
         }
 
+        private void HandlePlayerDamaged(HealthComponent health, float amount, Character damager)
+        {
+            if (health == null || health != _boundPlayerHealth || !_state.MatchStarted || _state.MatchEnded)
+                return;
+
+            _state.RecordDamage(amount);
+        }
+
+        private void HandlePlayerHealed(HealthComponent health, float amount)
+        {
+            if (health == null || health != _boundPlayerHealth || !_state.MatchStarted || _state.MatchEnded ||
+                _state.DeathRecordedForCurrentLife)
+                return;
+
+            bool fullHeal = health.MaxValue > 0f && health.Value >= health.MaxValue - 0.001f;
+            _state.RecordHeal(amount, fullHeal);
+        }
+
+        private void HandlePlayerRegenStarted(HealthRegeneration regen)
+        {
+            if (regen == null || regen != _boundPlayerRegen || !_state.MatchStarted || _state.MatchEnded ||
+                _state.DeathRecordedForCurrentLife)
+                return;
+
+            _state.RecordRegenActivation();
+        }
+
         private void HandlePlayerGrenadeThrow()
         {
             if (!_state.MatchStarted || _state.MatchEnded)
@@ -580,6 +635,10 @@ namespace Legacy.Analytics
                 { "kills_before_death", _state.KillsThisLife },
                 { "death_number", _state.PlayerDeaths },
                 { "killer_type", killerType },
+                { "damage_taken_life", Math.Round(_state.DamageTakenThisLife, 1) },
+                { "hp_regenerated_life", Math.Round(_state.HpRegeneratedThisLife, 1) },
+                { "regen_activations_life", _state.RegenActivationsThisLife },
+                { "full_heals_life", _state.FullHealsThisLife },
             });
         }
 
@@ -682,6 +741,10 @@ namespace Legacy.Analytics
                 { "shots_fired", _state.ShotsFired },
                 { "grenades_thrown", _state.GrenadesThrown },
                 { "vehicle_boards", _state.VehicleBoards },
+                { "damage_taken", Math.Round(_state.DamageTaken, 1) },
+                { "hp_regenerated", Math.Round(_state.HpRegenerated, 1) },
+                { "regen_activations", _state.RegenActivations },
+                { "full_heals", _state.FullHeals },
                 { "world_load_ms", Math.Round(_state.WorldLoadMs, 1) },
             };
 
