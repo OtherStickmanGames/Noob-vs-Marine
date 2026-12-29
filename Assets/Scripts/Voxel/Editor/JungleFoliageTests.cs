@@ -612,6 +612,249 @@ public class JungleFoliageTests
         }
     }
 
+    [Test]
+    public void FoliageAOShaderLoadsAndShadowPoolCullsAndDisposes()
+    {
+        var aoShader = Resources.Load<Shader>("VoxelFoliageAO");
+        Assert.IsNotNull(aoShader, "VoxelFoliageAO shader missing from Resources");
+        Assert.IsTrue(aoShader.isSupported, "VoxelFoliageAO shader is not supported");
+
+        var host = new GameObject("FoliageAOShadowTestHost");
+        var camGo = new GameObject("FoliageAOShadowCam");
+        try
+        {
+            var cam = camGo.AddComponent<Camera>();
+            cam.nearClipPlane = 0.3f;
+            cam.farClipPlane = 500f;
+            cam.fieldOfView = 60f;
+
+            var world = host.AddComponent<WorldGeneratorInit>();
+            var chunkGo = new GameObject("TestChunk");
+            chunkGo.transform.SetParent(host.transform, false);
+            var chunk = chunkGo.AddComponent<Chunck>();
+            chunk.size = 16;
+            chunk.key = new Vector3Int(15, 0, 11);
+            chunk.blocks = new NativeArray<byte>(16 * 16 * 16, Allocator.Persistent);
+
+            for (int x = 0; x < 16; x++)
+            {
+                for (int z = 0; z < 16; z++)
+                {
+                    chunk.SetBlock(x, 14, z, (byte)BlockID.TOMB_MOSS);
+                    if (z == 15)
+                        chunk.SetBlock(x, 15, z, (byte)BlockID.JUNGLE_CARVED_WALL);
+                }
+            }
+            world.chuncks.Add(new Vector3(15, 0, 11), chunk);
+
+            Mesh aoProto;
+            Material aoMat;
+            using (var layer = new VoxelFoliageLayer(world, host.transform, MapTerrainStyle.JungleShrine, 16, rule.seed))
+            {
+                layer.DrawDistance = 90f;
+                layer.FadeStartDistance = 60f;
+                layer.ShadowDrawDistance = 40f;
+                layer.ShadowFadeStartDistance = 24f;
+                layer.BuildAll(512, 512, 50);
+
+                aoProto = layer.ShadowQuadMesh;
+                aoMat = layer.ShadowMaterial;
+                Assert.IsNotNull(aoProto);
+                Assert.IsNotNull(aoMat);
+                Assert.IsTrue(aoMat.enableInstancing, "AO shadow material must enable GPU instancing");
+                Assert.AreEqual(2400, aoMat.renderQueue, "AO shadow must render after terrain (2000) and before cutout foliage (2450)");
+                Assert.AreEqual(4, aoProto.vertexCount);
+                Assert.AreEqual(6, aoProto.GetIndexCount(0));
+
+                Vector3 chunkCenter = new Vector3(248f, 15f, 184f);
+
+                // Inside shadow draw distance: both foliage and AO shadows render, and vines are excluded from ground AO.
+                cam.transform.position = chunkCenter + new Vector3(0f, 8f, -20f);
+                cam.transform.LookAt(chunkCenter);
+                Assert.IsTrue(layer.SubmitDrawCalls(cam, targetOnlyThisCamera: true));
+                Assert.Greater(layer.LastShadowInstanceCount, 0);
+                Assert.LessOrEqual(layer.LastShadowInstanceCount, layer.LastVisibleInstanceCount);
+                Assert.AreEqual(1, layer.LastShadowDrawCallCount);
+                Assert.AreEqual(24f, aoMat.GetFloat("_FadeStart"), 1e-4f);
+                Assert.AreEqual(40f, aoMat.GetFloat("_FadeEnd"), 1e-4f);
+                Assert.AreEqual(24f, layer.Material.GetFloat("_ShadowFadeStart"), 1e-4f);
+                Assert.AreEqual(40f, layer.Material.GetFloat("_ShadowFadeEnd"), 1e-4f);
+
+                // Beyond shadow draw distance (58m..74m > 40m) but inside foliage DrawDistance (90m): plants stay visible, shadows culled.
+                cam.transform.position = chunkCenter + new Vector3(0f, 12f, -66f);
+                cam.transform.LookAt(chunkCenter);
+                Assert.IsTrue(layer.SubmitDrawCalls(cam, targetOnlyThisCamera: true));
+                Assert.Greater(layer.LastVisibleInstanceCount, 0);
+                Assert.AreEqual(0, layer.LastShadowInstanceCount);
+                Assert.AreEqual(0, layer.LastShadowDrawCallCount);
+
+                // Explicit toggle off disables both ground shadow draws and synced foliage root darkening.
+                cam.transform.position = chunkCenter + new Vector3(0f, 8f, -20f);
+                cam.transform.LookAt(chunkCenter);
+                layer.ShadowsEnabled = false;
+                Assert.IsTrue(layer.SubmitDrawCalls(cam, targetOnlyThisCamera: true));
+                Assert.AreEqual(0, layer.LastShadowInstanceCount);
+                Assert.AreEqual(0, layer.LastShadowDrawCallCount);
+                Assert.AreEqual(0f, layer.Material.GetFloat("_ShadowFadeEnd"), 1e-4f);
+            }
+
+            Assert.IsTrue(aoProto == null, "AO prototype mesh must be destroyed on Dispose");
+            Assert.IsTrue(aoMat == null, "AO material must be destroyed on Dispose");
+            chunk.ReleaseResources(true);
+        }
+        finally
+        {
+            Object.DestroyImmediate(camGo);
+            Object.DestroyImmediate(host);
+        }
+    }
+
+    [Test]
+    public void FoliageShadowClampsToCliffEdgesAndCreviceAO()
+    {
+        // Grounded fern near +X/+Z cliff edge must stay inside [wx-1, wx] x [wz, wz+1].
+        const int wx = 248;
+        const int wy = 15;
+        const int wz = 184;
+        float anchorX = wx - 0.33f; // shifted near +X edge
+        float anchorZ = wz + 0.83f; // shifted near +Z edge
+
+        VoxelFoliageLayer.BuildGroundShadowTransform(
+            wx, wy, wz, anchorX, anchorZ, 1.45f, 1.0f, FoliageKind.Fern, neighborMask: 0x0A, // -Z and -X floor exist; +Z and +X are cliffs
+            out Matrix4x4 cliffMatrix, out Vector4 cliffParams);
+
+        Vector3 center = cliffMatrix.GetColumn(3);
+        Vector3 scale = cliffMatrix.lossyScale;
+        Assert.LessOrEqual(center.x + scale.x * 0.5f, wx - 0.019f, "Shadow quad must not overhang +X cliff");
+        Assert.LessOrEqual(center.z + scale.z * 0.5f, wz + 1f - 0.019f, "Shadow quad must not overhang +Z cliff");
+        Assert.Greater(center.y, wy, "Shadow quad must sit slightly above block top surface wy");
+        Assert.Less(center.y, wy + 0.02f, "Shadow quad must hug floor surface");
+        Assert.Greater(cliffParams.x, 0f);
+        Assert.LessOrEqual(Mathf.Abs(cliffParams.y), 0.851f);
+        Assert.LessOrEqual(Mathf.Abs(cliffParams.z), 0.851f);
+
+        // Crevice AO darkens progressively with surrounding solid walls.
+        float openAO = VoxelFoliageLayer.ComputeCreviceAO(FoliageKind.Grass, 0x0F);
+        float oneWallAO = VoxelFoliageLayer.ComputeCreviceAO(FoliageKind.Grass, 0x1F);
+        float cornerAO = VoxelFoliageLayer.ComputeCreviceAO(FoliageKind.Grass, 0x5F);
+        Assert.AreEqual(1.0f, openAO, 1e-4f);
+        Assert.Less(oneWallAO, openAO);
+        Assert.Less(cornerAO, oneWallAO);
+    }
+
+    [Test]
+    public void FoliageNeighborMaskHandlesChunkBoundariesAndWallCleanup()
+    {
+        var host = new GameObject("FoliageNeighborMaskHost");
+        try
+        {
+            var world = host.AddComponent<WorldGeneratorInit>();
+
+            // Lower chunk (15, 0, 11): floor at y=15 (top of chunk 0, so plants sit at y=16 in chunk (15, 1, 11), ly=0!)
+            var belowGo = new GameObject("BelowChunk");
+            belowGo.transform.SetParent(host.transform, false);
+            var belowChunk = belowGo.AddComponent<Chunck>();
+            belowChunk.size = 16;
+            belowChunk.key = new Vector3Int(15, 0, 11);
+            belowChunk.blocks = new NativeArray<byte>(16 * 16 * 16, Allocator.Persistent);
+
+            var upperGo = new GameObject("UpperChunk");
+            upperGo.transform.SetParent(host.transform, false);
+            var upperChunk = upperGo.AddComponent<Chunck>();
+            upperChunk.size = 16;
+            upperChunk.key = new Vector3Int(15, 1, 11);
+            upperChunk.blocks = new NativeArray<byte>(16 * 16 * 16, Allocator.Persistent);
+
+            for (int x = 0; x < 16; x++)
+            {
+                for (int z = 0; z < 16; z++)
+                {
+                    belowChunk.SetBlock(x, 15, z, (byte)BlockID.TOMB_MOSS);
+                    if (z == 15)
+                        upperChunk.SetBlock(x, 0, z, (byte)BlockID.JUNGLE_CARVED_WALL);
+                }
+            }
+            world.chuncks.Add(new Vector3(15, 0, 11), belowChunk);
+            world.chuncks.Add(new Vector3(15, 1, 11), upperChunk);
+
+            var results = new NativeList<FoliageSpawnRecord>(128, Allocator.TempJob);
+            var dummy = new NativeArray<byte>(1, Allocator.TempJob);
+            try
+            {
+                new BuildChunkFoliageJob
+                {
+                    originX = 15 * 16,
+                    originY = 1 * 16,
+                    originZ = 11 * 16,
+                    chunkSize = 16,
+                    mapWidth = 512,
+                    mapHeight = 512,
+                    heightMap = 50,
+                    minX = 0, maxX = 511, minY = 0, maxY = 49, minZ = 0, maxZ = 511,
+                    terrainStyle = (byte)MapTerrainStyle.JungleShrine,
+                    seed = rule.seed,
+                    hasCenter = 1,
+                    hasBelow = 1,
+                    centerBlocks = upperChunk.blocks,
+                    belowBlocks = belowChunk.blocks,
+                    posZBlocks = dummy, negZBlocks = dummy, posXBlocks = dummy, negXBlocks = dummy,
+                    belowPosZBlocks = dummy, belowNegZBlocks = dummy, belowPosXBlocks = dummy, belowNegXBlocks = dummy,
+                    results = results
+                }.Run();
+
+                bool foundInteriorAtBoundaryY = false;
+                bool foundNextToWall = false;
+                for (int i = 0; i < results.Length; i++)
+                {
+                    var rec = results[i];
+                    if (rec.placement.kind == FoliageKind.HangingVine)
+                        continue;
+
+                    int lx = rec.x - (15 * 16);
+                    int lz = rec.z - (11 * 16);
+                    if (lx > 0 && lx < 15 && lz > 0 && lz < 14)
+                    {
+                        foundInteriorAtBoundaryY = true;
+                        Assert.AreEqual(0x0F, rec.neighborMask & 0x0F, "ly=0 grounded plant with full belowChunk neighbors must have all 4 floor bits set");
+                    }
+                    if (lz == 14)
+                    {
+                        foundNextToWall = true;
+                        Assert.AreNotEqual(0, rec.neighborMask & 0x10, "Plant at lz=14 must detect +Z wall at lz=15");
+                    }
+                }
+                Assert.IsTrue(foundInteriorAtBoundaryY, "Expected grounded plants at ly=0 above belowChunk");
+                Assert.IsTrue(foundNextToWall, "Expected grounded plants adjacent to z=15 wall");
+            }
+            finally
+            {
+                if (results.IsCreated) results.Dispose();
+                if (dummy.IsCreated) dummy.Dispose();
+            }
+
+            // Also verify dynamic floor/wall removal updates surviving neighbors without throwing.
+            using (var layer = new VoxelFoliageLayer(world, host.transform, MapTerrainStyle.JungleShrine, 16, rule.seed))
+            {
+                layer.Fx.DistanceCullingEnabled = false;
+                layer.BuildAll(512, 512, 50);
+                int initialCount = layer.TotalEntryCount;
+                Assert.Greater(initialCount, 0);
+
+                // Remove one floor edge block and one wall block; layer remains consistent and updates neighbors safely.
+                layer.OnBlockRemoved(244, 15, 180);
+                layer.OnBlockRemoved(244, 16, 191);
+                Assert.LessOrEqual(layer.TotalEntryCount, initialCount);
+            }
+
+            belowChunk.ReleaseResources(true);
+            upperChunk.ReleaseResources(true);
+        }
+        finally
+        {
+            Object.DestroyImmediate(host);
+        }
+    }
+
     static bool IsFinite(Vector3 v)
     {
         return !(float.IsNaN(v.x) || float.IsInfinity(v.x)

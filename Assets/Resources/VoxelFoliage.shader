@@ -9,6 +9,8 @@ Shader "Legacy/Voxel Foliage"
         _WindStrength("Wind Strength", Float) = 0.085
         _FadeStart("Distance Fade Start", Float) = 68.0
         _FadeEnd("Distance Fade End", Float) = 98.0
+        _ShadowFadeStart("Shadow Fade Start", Float) = 28.0
+        _ShadowFadeEnd("Shadow Fade End", Float) = 44.0
     }
 
     SubShader
@@ -56,6 +58,8 @@ Shader "Legacy/Voxel Foliage"
                 float _WindStrength;
                 float _FadeStart;
                 float _FadeEnd;
+                float _ShadowFadeStart;
+                float _ShadowFadeEnd;
             CBUFFER_END
 
             UNITY_INSTANCING_BUFFER_START(Props)
@@ -83,6 +87,7 @@ Shader "Legacy/Voxel Foliage"
                 half3  normalWS   : TEXCOORD2;
                 half   fogFactor  : TEXCOORD3;
                 half3  sh         : TEXCOORD4;
+                half3  aoData     : TEXCOORD5; // x = crevice AO, y = 1 grounded / 0 hanging, z = synced ground shadow fade
                 half4  color      : COLOR0;
             };
 
@@ -101,6 +106,7 @@ Shader "Legacy/Voxel Foliage"
                     float4 instColor = UNITY_ACCESS_INSTANCED_PROP(Props, _InstanceColor);
                     tileCoord = tileAndMode.xy;
                     float anchorMode = tileAndMode.w;
+                    float creviceAO = tileAndMode.z > 0.001 ? tileAndMode.z : 1.0;
 
                     // Local origin (0,0,0) is the root base for grounded plants and top wall anchor for hanging vines.
                     float3 anchorWS = TransformObjectToWorld(float3(0.0, 0.0, 0.0));
@@ -108,11 +114,19 @@ Shader "Legacy/Voxel Foliage"
                     float fadeSpan = max(_FadeEnd - _FadeStart, 0.001);
                     fade = smoothstep(0.0, 1.0, saturate((_FadeEnd - dist) / fadeSpan));
 
+                    float shadowFade = 0.0;
+                    if (_ShadowFadeEnd > 0.001)
+                    {
+                        float shadowSpan = max(_ShadowFadeEnd - _ShadowFadeStart, 0.001);
+                        shadowFade = smoothstep(0.0, 1.0, saturate((_ShadowFadeEnd - dist) / shadowSpan));
+                    }
+
                     float widthFade = lerp(0.65, 1.0, fade);
                     float3 localPos = input.positionOS.xyz * float3(widthFade, fade, widthFade);
                     posWS = TransformObjectToWorld(localPos);
 
                     swayFactor = anchorMode >= 0.5 ? input.uv.y : (1.0 - input.uv.y);
+                    o.aoData = half3(half(creviceAO), anchorMode >= 0.5 ? 1.0h : 0.0h, half(shadowFade));
                     o.color = half4(instColor.rgb * input.color.rgb, 1.0h);
                 #else
                     posWS = TransformObjectToWorld(input.positionOS.xyz);
@@ -120,6 +134,7 @@ Shader "Legacy/Voxel Foliage"
                     // color.a >= 0.5 => grounded grass/fern/reed (anchored at uv.y == 0).
                     // color.a <  0.5 => hanging vine (anchored at uv.y == 1).
                     swayFactor = input.color.a >= 0.5h ? input.uv.y : (1.0 - input.uv.y);
+                    o.aoData = half3(1.0h, 1.0h, 0.0h);
                     o.color = input.color;
                 #endif
 
@@ -152,6 +167,16 @@ Shader "Legacy/Voxel Foliage"
                 clip(tex.a - _Cutoff);
 
                 half3 albedo = tex.rgb * _BaseColor.rgb * input.color.rgb;
+                half rootAO = 1.0h;
+                #ifdef INSTANCING_ON
+                    albedo *= input.aoData.x;
+                    // Synchronized with ground AO quad strength (~0.45 linear at soil contact) and distance fade.
+                    half contactDarken = input.aoData.y >= 0.5h
+                        ? lerp(0.68h, 1.0h, smoothstep(0.0h, 0.34h, half(input.uvAndTile.y)))
+                        : lerp(0.84h, 1.0h, smoothstep(0.0h, 0.24h, 1.0h - half(input.uvAndTile.y)));
+                    rootAO = lerp(1.0h, contactDarken, input.aoData.z);
+                #endif
+
                 Light mainLight = GetMainLight(TransformWorldToShadowCoord(input.positionWS));
                 half3 n = normalize(input.normalWS);
                 // Soft wrap lighting keeps flat cross-quad blades rich from every camera angle without dark backs.
@@ -172,6 +197,7 @@ Shader "Legacy/Voxel Foliage"
                     lit += half3(0.42h, 0.24h, 0.05h) * (spill * spill) * (0.18h + albedo);
                 }
 
+                lit *= rootAO;
                 lit = MixFog(lit, input.fogFactor);
                 return half4(lit, 1.0h);
             }

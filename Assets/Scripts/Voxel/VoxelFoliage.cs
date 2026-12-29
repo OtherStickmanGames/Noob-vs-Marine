@@ -95,6 +95,8 @@ namespace Legacy.Voxel
         public int supportY;
         public int supportZ;
         public FoliagePlacement placement;
+        /// <summary>Bits 0..3: floor solid at wy-1 (+Z,-Z,+X,-X). Bits 4..7: wall solid at wy (+Z,-Z,+X,-X).</summary>
+        public byte neighborMask;
     }
 
     /// <summary>
@@ -126,6 +128,10 @@ namespace Legacy.Voxel
         public byte hasNegZ;
         public byte hasPosX;
         public byte hasNegX;
+        public byte hasBelowPosZ;
+        public byte hasBelowNegZ;
+        public byte hasBelowPosX;
+        public byte hasBelowNegX;
 
         [ReadOnly] public NativeArray<byte> centerBlocks;
         [ReadOnly] public NativeArray<byte> belowBlocks;
@@ -133,6 +139,10 @@ namespace Legacy.Voxel
         [ReadOnly] public NativeArray<byte> negZBlocks;
         [ReadOnly] public NativeArray<byte> posXBlocks;
         [ReadOnly] public NativeArray<byte> negXBlocks;
+        [ReadOnly] public NativeArray<byte> belowPosZBlocks;
+        [ReadOnly] public NativeArray<byte> belowNegZBlocks;
+        [ReadOnly] public NativeArray<byte> belowPosXBlocks;
+        [ReadOnly] public NativeArray<byte> belowNegXBlocks;
 
         public NativeList<FoliageSpawnRecord> results;
 
@@ -166,15 +176,11 @@ namespace Legacy.Voxel
             {
                 int wx = originX + lx;
                 int xOff = lx * s2;
-                bool atMinX = lx == 0;
-                bool atMaxX = lx == s - 1;
 
                 for (int lz = lzStart; lz <= lzEnd; lz++)
                 {
                     int wz = originZ + lz;
                     int xzOff = xOff + (lz * s);
-                    bool atMinZ = lz == 0;
-                    bool atMaxZ = lz == s - 1;
 
                     for (int ly = lyStart; ly <= lyEnd; ly++)
                     {
@@ -194,49 +200,11 @@ namespace Legacy.Voxel
                             below = belowBlocks[xzOff + (s - 1)];
                         }
 
-                        byte posZ = 0;
-                        if (!atMaxZ)
-                        {
-                            if (hasCenter != 0)
-                                posZ = centerBlocks[xzOff + s + ly];
-                        }
-                        else if (hasPosZ != 0)
-                        {
-                            posZ = posZBlocks[xOff + ly];
-                        }
-
-                        byte negZ = 0;
-                        if (!atMinZ)
-                        {
-                            if (hasCenter != 0)
-                                negZ = centerBlocks[xzOff - s + ly];
-                        }
-                        else if (hasNegZ != 0)
-                        {
-                            negZ = negZBlocks[xOff + ((s - 1) * s) + ly];
-                        }
-
-                        byte posX = 0;
-                        if (!atMaxX)
-                        {
-                            if (hasCenter != 0)
-                                posX = centerBlocks[xzOff + s2 + ly];
-                        }
-                        else if (hasPosX != 0)
-                        {
-                            posX = posXBlocks[(lz * s) + ly];
-                        }
-
-                        byte negX = 0;
-                        if (!atMinX)
-                        {
-                            if (hasCenter != 0)
-                                negX = centerBlocks[xzOff - s2 + ly];
-                        }
-                        else if (hasNegX != 0)
-                        {
-                            negX = negXBlocks[((s - 1) * s2) + (lz * s) + ly];
-                        }
+                        ReadHorizontalNeighbors(
+                            lx, lz, ly, s, s2,
+                            hasCenter, hasPosZ, hasNegZ, hasPosX, hasNegX,
+                            in centerBlocks, in posZBlocks, in negZBlocks, in posXBlocks, in negXBlocks,
+                            out byte posZ, out byte negZ, out byte posX, out byte negX);
 
                         if ((below | posZ | negZ | posX | negX) == 0)
                             continue;
@@ -244,6 +212,40 @@ namespace Legacy.Voxel
                         FoliagePlacement p = SamplePlacement(style, wx, wy, wz, below, posZ, negZ, posX, negX, seed);
                         if (p.kind == FoliageKind.None)
                             continue;
+
+                        byte wallMask = (byte)(
+                            (posZ != 0 ? 0x10 : 0)
+                            | (negZ != 0 ? 0x20 : 0)
+                            | (posX != 0 ? 0x40 : 0)
+                            | (negX != 0 ? 0x80 : 0));
+
+                        byte floorMask = 0;
+                        if (p.kind != FoliageKind.HangingVine && wy > 0)
+                        {
+                            byte fPosZ, fNegZ, fPosX, fNegX;
+                            if (ly > 0)
+                            {
+                                ReadHorizontalNeighbors(
+                                    lx, lz, ly - 1, s, s2,
+                                    hasCenter, hasPosZ, hasNegZ, hasPosX, hasNegX,
+                                    in centerBlocks, in posZBlocks, in negZBlocks, in posXBlocks, in negXBlocks,
+                                    out fPosZ, out fNegZ, out fPosX, out fNegX);
+                            }
+                            else
+                            {
+                                ReadHorizontalNeighbors(
+                                    lx, lz, s - 1, s, s2,
+                                    hasBelow, hasBelowPosZ, hasBelowNegZ, hasBelowPosX, hasBelowNegX,
+                                    in belowBlocks, in belowPosZBlocks, in belowNegZBlocks, in belowPosXBlocks, in belowNegXBlocks,
+                                    out fPosZ, out fNegZ, out fPosX, out fNegX);
+                            }
+
+                            floorMask = (byte)(
+                                (fPosZ != 0 ? 1 : 0)
+                                | (fNegZ != 0 ? 2 : 0)
+                                | (fPosX != 0 ? 4 : 0)
+                                | (fNegX != 0 ? 8 : 0));
+                        }
 
                         int supX = wx;
                         int supY = wy;
@@ -271,10 +273,80 @@ namespace Legacy.Voxel
                             supportX = supX,
                             supportY = supY,
                             supportZ = supZ,
-                            placement = p
+                            placement = p,
+                            neighborMask = (byte)(floorMask | wallMask)
                         });
                     }
                 }
+            }
+        }
+
+        static void ReadHorizontalNeighbors(
+            int lx,
+            int lz,
+            int targetLy,
+            int s,
+            int s2,
+            byte hasCenter,
+            byte hasPosZ,
+            byte hasNegZ,
+            byte hasPosX,
+            byte hasNegX,
+            in NativeArray<byte> centerBlocks,
+            in NativeArray<byte> posZBlocks,
+            in NativeArray<byte> negZBlocks,
+            in NativeArray<byte> posXBlocks,
+            in NativeArray<byte> negXBlocks,
+            out byte posZ,
+            out byte negZ,
+            out byte posX,
+            out byte negX)
+        {
+            int xOff = lx * s2;
+            int xzOff = xOff + (lz * s);
+
+            posZ = 0;
+            if (lz < s - 1)
+            {
+                if (hasCenter != 0)
+                    posZ = centerBlocks[xzOff + s + targetLy];
+            }
+            else if (hasPosZ != 0)
+            {
+                posZ = posZBlocks[xOff + targetLy];
+            }
+
+            negZ = 0;
+            if (lz > 0)
+            {
+                if (hasCenter != 0)
+                    negZ = centerBlocks[xzOff - s + targetLy];
+            }
+            else if (hasNegZ != 0)
+            {
+                negZ = negZBlocks[xOff + ((s - 1) * s) + targetLy];
+            }
+
+            posX = 0;
+            if (lx < s - 1)
+            {
+                if (hasCenter != 0)
+                    posX = centerBlocks[xzOff + s2 + targetLy];
+            }
+            else if (hasPosX != 0)
+            {
+                posX = posXBlocks[(lz * s) + targetLy];
+            }
+
+            negX = 0;
+            if (lx > 0)
+            {
+                if (hasCenter != 0)
+                    negX = centerBlocks[xzOff - s2 + targetLy];
+            }
+            else if (hasNegX != 0)
+            {
+                negX = negXBlocks[((s - 1) * s2) + (lz * s) + targetLy];
             }
         }
 
@@ -316,6 +388,8 @@ namespace Legacy.Voxel
         public const int MaxInstancesPerBatch = 500;
         public const float DefaultDrawDistance = 98f;
         public const float DefaultFadeStartDistance = 68f;
+        public const float DefaultShadowDrawDistance = 44f;
+        public const float DefaultShadowFadeStartDistance = 28f;
 
         const float BucketBoundsPadXZ = 1.1f;
         const float BucketBoundsPadY = 1.8f;
@@ -326,6 +400,7 @@ namespace Legacy.Voxel
             public int y;
             public int z;
             public FoliagePlacement placement;
+            public byte neighborMask;
             /// <summary>World-space coordinates of the solid block this plant or vine attaches to.</summary>
             public int supportX;
             public int supportY;
@@ -334,6 +409,8 @@ namespace Legacy.Voxel
             public Matrix4x4 matrix;
             public Vector4 tileAndMode;
             public Vector4 color;
+            public Matrix4x4 shadowMatrix;
+            public Vector4 shadowParams;
         }
 
         sealed class ChunkBucket
@@ -381,15 +458,19 @@ namespace Legacy.Voxel
         sealed class InstanceBatchPool
         {
             public readonly Mesh mesh;
+            readonly bool isShadowPool;
             readonly List<InstanceBatch> batches = new List<InstanceBatch>(4);
             int batchIndex;
             int countInBatch;
             Bounds batchBounds;
             bool hasBounds;
 
-            public InstanceBatchPool(Mesh mesh)
+            public int LastSubmittedCount { get; private set; }
+
+            public InstanceBatchPool(Mesh mesh, bool isShadowPool = false)
             {
                 this.mesh = mesh;
+                this.isShadowPool = isShadowPool;
             }
 
             public void Reset()
@@ -397,24 +478,34 @@ namespace Legacy.Voxel
                 batchIndex = 0;
                 countInBatch = 0;
                 hasBounds = false;
+                LastSubmittedCount = 0;
             }
 
             public void Add(in FoliageEntry entry)
             {
+                if (isShadowPool)
+                    AddInternal(entry.anchorWS, in entry.shadowMatrix, in entry.shadowParams, default);
+                else
+                    AddInternal(entry.anchorWS, in entry.matrix, in entry.tileAndMode, in entry.color);
+            }
+
+            void AddInternal(Vector3 anchorWS, in Matrix4x4 matrix, in Vector4 propA, in Vector4 propB)
+            {
                 EnsureBatch(batchIndex);
                 var b = batches[batchIndex];
-                b.matrices[countInBatch] = entry.matrix;
-                b.tiles[countInBatch] = entry.tileAndMode;
-                b.colors[countInBatch] = entry.color;
+                b.matrices[countInBatch] = matrix;
+                b.propA[countInBatch] = propA;
+                if (!isShadowPool)
+                    b.propB[countInBatch] = propB;
 
                 if (!hasBounds)
                 {
-                    batchBounds = new Bounds(entry.anchorWS, Vector3.zero);
+                    batchBounds = new Bounds(anchorWS, Vector3.zero);
                     hasBounds = true;
                 }
                 else
                 {
-                    batchBounds.Encapsulate(entry.anchorWS);
+                    batchBounds.Encapsulate(anchorWS);
                 }
 
                 countInBatch++;
@@ -444,14 +535,22 @@ namespace Legacy.Voxel
                 }
 
                 int drawCalls = 0;
+                int submitted = 0;
                 for (int i = 0; i < batchIndex; i++)
                 {
                     var b = batches[i];
                     if (b.count <= 0)
                         continue;
 
-                    b.mpb.SetVectorArray(InstanceTileId, b.tiles);
-                    b.mpb.SetVectorArray(InstanceColorId, b.colors);
+                    if (isShadowPool)
+                    {
+                        b.mpb.SetVectorArray(InstanceShadowParamsId, b.propA);
+                    }
+                    else
+                    {
+                        b.mpb.SetVectorArray(InstanceTileId, b.propA);
+                        b.mpb.SetVectorArray(InstanceColorId, b.propB);
+                    }
 
                     var rparams = new RenderParams(material)
                     {
@@ -466,16 +565,18 @@ namespace Legacy.Voxel
                     };
 
                     Graphics.RenderMeshInstanced(in rparams, mesh, 0, b.matrices, b.count);
+                    submitted += b.count;
                     drawCalls++;
                 }
 
+                LastSubmittedCount = submitted;
                 return drawCalls;
             }
 
             void EnsureBatch(int index)
             {
                 while (batches.Count <= index)
-                    batches.Add(new InstanceBatch());
+                    batches.Add(new InstanceBatch(isShadowPool));
             }
 
             static Bounds PaddedBounds(Bounds raw)
@@ -488,24 +589,33 @@ namespace Legacy.Voxel
         sealed class InstanceBatch
         {
             public readonly Matrix4x4[] matrices = new Matrix4x4[MaxInstancesPerBatch];
-            public readonly Vector4[] tiles = new Vector4[MaxInstancesPerBatch];
-            public readonly Vector4[] colors = new Vector4[MaxInstancesPerBatch];
+            public readonly Vector4[] propA = new Vector4[MaxInstancesPerBatch];
+            public readonly Vector4[] propB;
             public readonly MaterialPropertyBlock mpb = new MaterialPropertyBlock();
             public Bounds worldBounds;
             public int count;
+
+            public InstanceBatch(bool isShadowPool)
+            {
+                propB = isShadowPool ? null : new Vector4[MaxInstancesPerBatch];
+            }
         }
 
         const string JungleAtlasResource = "JungleFoliageAtlas";
         const string DryAtlasResource = "DryFoliageAtlas";
         const string ShaderResource = "VoxelFoliage";
+        const string AoShaderResource = "VoxelFoliageAO";
 
         static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
         static readonly int CutoffId = Shader.PropertyToID("_Cutoff");
         static readonly int WindStrengthId = Shader.PropertyToID("_WindStrength");
         static readonly int InstanceTileId = Shader.PropertyToID("_InstanceTileAndMode");
         static readonly int InstanceColorId = Shader.PropertyToID("_InstanceColor");
+        static readonly int InstanceShadowParamsId = Shader.PropertyToID("_InstanceShadowParams");
         static readonly int FadeStartId = Shader.PropertyToID("_FadeStart");
         static readonly int FadeEndId = Shader.PropertyToID("_FadeEnd");
+        static readonly int ShadowFadeStartId = Shader.PropertyToID("_ShadowFadeStart");
+        static readonly int ShadowFadeEndId = Shader.PropertyToID("_ShadowFadeEnd");
 
         readonly WorldGeneratorInit owner;
         readonly MapTerrainStyle style;
@@ -531,15 +641,21 @@ namespace Legacy.Voxel
         int buildHeightMap;
 
         Material material;
+        Material aoMaterial;
         Mesh crossQuadMesh;
         Mesh vineQuadMesh;
+        Mesh aoQuadMesh;
         InstanceBatchPool crossPool;
         InstanceBatchPool vinePool;
+        InstanceBatchPool aoPool;
         VoxelFoliageFx fx;
 
         int totalEntryCount;
         float drawDistance = DefaultDrawDistance;
         float fadeStartDistance = DefaultFadeStartDistance;
+        float shadowDrawDistance = DefaultShadowDrawDistance;
+        float shadowFadeStartDistance = DefaultShadowFadeStartDistance;
+        bool shadowsEnabled = true;
         bool disposed;
 
         public int ActiveChunkCount => activeBuckets.Count;
@@ -547,14 +663,36 @@ namespace Legacy.Voxel
         public int ActiveFxCount => fx?.Count ?? 0;
         public VoxelFoliageFx Fx => fx;
         public Material Material => material;
+        public Material ShadowMaterial => aoMaterial;
         public Mesh CrossQuadMesh => crossQuadMesh;
         public Mesh VineQuadMesh => vineQuadMesh;
+        public Mesh ShadowQuadMesh => aoQuadMesh;
         public bool IsBuildComplete => buildQueueIndex >= buildQueue.Count;
         public int PendingChunkCount => Mathf.Max(0, buildQueue.Count - buildQueueIndex);
 
         public int LastVisibleInstanceCount { get; private set; }
         public int LastDrawCallCount { get; private set; }
         public int LastCulledBucketCount { get; private set; }
+        public int LastShadowInstanceCount { get; private set; }
+        public int LastShadowDrawCallCount { get; private set; }
+
+        public bool ShadowsEnabled
+        {
+            get => shadowsEnabled;
+            set => shadowsEnabled = value;
+        }
+
+        public float ShadowDrawDistance
+        {
+            get => shadowDrawDistance;
+            set => shadowDrawDistance = Mathf.Max(4f, value);
+        }
+
+        public float ShadowFadeStartDistance
+        {
+            get => shadowFadeStartDistance;
+            set => shadowFadeStartDistance = Mathf.Max(0f, value);
+        }
 
         public float DrawDistance
         {
@@ -668,6 +806,18 @@ namespace Legacy.Voxel
                     crossPool = new InstanceBatchPool(crossQuadMesh);
                     vinePool = new InstanceBatchPool(vineQuadMesh);
 
+                    var aoShader = Resources.Load<Shader>(AoShaderResource);
+                    if (aoShader != null && aoShader.isSupported)
+                    {
+                        aoMaterial = new Material(aoShader)
+                        {
+                            name = $"VoxelFoliageAO_{style}_Instanced",
+                            enableInstancing = true
+                        };
+                        aoQuadMesh = BuildAOQuadPrototypeMesh();
+                        aoPool = new InstanceBatchPool(aoQuadMesh, isShadowPool: true);
+                    }
+
                     emptyBlocksDummy = new NativeArray<byte>(1, Allocator.Persistent);
                     jobResultsScratch = new NativeList<FoliageSpawnRecord>(256, Allocator.Persistent);
 
@@ -771,7 +921,20 @@ namespace Legacy.Voxel
         {
             var centerBlocks = GetChunkBlocksOrDummy(key.x, key.y, key.z, out byte hasCenter);
             byte hasBelow = 0;
-            var belowBlocks = key.y > 0 ? GetChunkBlocksOrDummy(key.x, key.y - 1, key.z, out hasBelow) : emptyBlocksDummy;
+            byte hasBelowPosZ = 0, hasBelowNegZ = 0, hasBelowPosX = 0, hasBelowNegX = 0;
+            var belowBlocks = emptyBlocksDummy;
+            var belowPosZBlocks = emptyBlocksDummy;
+            var belowNegZBlocks = emptyBlocksDummy;
+            var belowPosXBlocks = emptyBlocksDummy;
+            var belowNegXBlocks = emptyBlocksDummy;
+            if (key.y > 0)
+            {
+                belowBlocks = GetChunkBlocksOrDummy(key.x, key.y - 1, key.z, out hasBelow);
+                belowPosZBlocks = GetChunkBlocksOrDummy(key.x, key.y - 1, key.z + 1, out hasBelowPosZ);
+                belowNegZBlocks = GetChunkBlocksOrDummy(key.x, key.y - 1, key.z - 1, out hasBelowNegZ);
+                belowPosXBlocks = GetChunkBlocksOrDummy(key.x + 1, key.y - 1, key.z, out hasBelowPosX);
+                belowNegXBlocks = GetChunkBlocksOrDummy(key.x - 1, key.y - 1, key.z, out hasBelowNegX);
+            }
             var posZBlocks = GetChunkBlocksOrDummy(key.x, key.y, key.z + 1, out byte hasPosZ);
             var negZBlocks = GetChunkBlocksOrDummy(key.x, key.y, key.z - 1, out byte hasNegZ);
             var posXBlocks = GetChunkBlocksOrDummy(key.x + 1, key.y, key.z, out byte hasPosX);
@@ -803,12 +966,20 @@ namespace Legacy.Voxel
                 hasNegZ = hasNegZ,
                 hasPosX = hasPosX,
                 hasNegX = hasNegX,
+                hasBelowPosZ = hasBelowPosZ,
+                hasBelowNegZ = hasBelowNegZ,
+                hasBelowPosX = hasBelowPosX,
+                hasBelowNegX = hasBelowNegX,
                 centerBlocks = centerBlocks,
                 belowBlocks = belowBlocks,
                 posZBlocks = posZBlocks,
                 negZBlocks = negZBlocks,
                 posXBlocks = posXBlocks,
                 negXBlocks = negXBlocks,
+                belowPosZBlocks = belowPosZBlocks,
+                belowNegZBlocks = belowNegZBlocks,
+                belowPosXBlocks = belowPosXBlocks,
+                belowNegXBlocks = belowNegXBlocks,
                 results = jobResultsScratch
             }.Run();
 
@@ -826,7 +997,10 @@ namespace Legacy.Voxel
             for (int i = 0; i < count; i++)
             {
                 FoliageSpawnRecord rec = jobResultsScratch[i];
-                BuildInstanceTransform(rec.x, rec.y, rec.z, rec.placement, out Vector3 anchorWS, out Matrix4x4 matrix, out Vector4 tileAndMode, out Vector4 color);
+                BuildInstanceTransform(
+                    rec.x, rec.y, rec.z, rec.placement, rec.neighborMask,
+                    out Vector3 anchorWS, out Matrix4x4 matrix, out Vector4 tileAndMode, out Vector4 color,
+                    out Matrix4x4 shadowMatrix, out Vector4 shadowParams);
 
                 bucket.entries.Add(new FoliageEntry
                 {
@@ -834,13 +1008,16 @@ namespace Legacy.Voxel
                     y = rec.y,
                     z = rec.z,
                     placement = rec.placement,
+                    neighborMask = rec.neighborMask,
                     supportX = rec.supportX,
                     supportY = rec.supportY,
                     supportZ = rec.supportZ,
                     anchorWS = anchorWS,
                     matrix = matrix,
                     tileAndMode = tileAndMode,
-                    color = color
+                    color = color,
+                    shadowMatrix = shadowMatrix,
+                    shadowParams = shadowParams
                 });
                 bucket.ExpandBounds(anchorWS);
                 totalEntryCount++;
@@ -859,12 +1036,16 @@ namespace Legacy.Voxel
         }
 
         // Exact block coordinates from GenerateChunkMeshJob: block (wx,wy,wz) spans [wx-1, wx] x [wy, wy+1] x [wz, wz+1].
-        void BuildInstanceTransform(int wx, int wy, int wz, FoliagePlacement p, out Vector3 anchorWS, out Matrix4x4 matrix, out Vector4 tileAndMode, out Vector4 color)
+        void BuildInstanceTransform(
+            int wx, int wy, int wz, FoliagePlacement p, byte neighborMask,
+            out Vector3 anchorWS, out Matrix4x4 matrix, out Vector4 tileAndMode, out Vector4 color,
+            out Matrix4x4 shadowMatrix, out Vector4 shadowParams)
         {
             Vector2 tile = GetTileCoord(p.kind);
             float hScale = p.scaleQ * 0.01f;
             float wScale = p.widthQ * 0.01f;
             float shadeMul = 0.80f + (p.shade * (0.36f / 255f));
+            float creviceAO = ComputeCreviceAO(p.kind, neighborMask);
 
             if (p.kind == FoliageKind.HangingVine)
             {
@@ -892,12 +1073,14 @@ namespace Legacy.Voxel
                 }
 
                 matrix = Matrix4x4.TRS(anchorWS, Quaternion.Euler(0f, yawDeg, 0f), new Vector3(wScale, hScale, 1f));
-                tileAndMode = new Vector4(tile.x, tile.y, 0f, 0f); // w=0 => hanging vine anchored at uv.y=1
+                tileAndMode = new Vector4(tile.x, tile.y, creviceAO, 0f); // w=0 => hanging vine anchored at uv.y=1
                 color = new Vector4(
                     Mathf.Clamp01(shadeMul * (238f / 255f)),
                     Mathf.Clamp01(shadeMul * (245f / 255f)),
                     Mathf.Clamp01(shadeMul * (226f / 255f)),
                     1f);
+                shadowMatrix = Matrix4x4.identity;
+                shadowParams = Vector4.zero;
             }
             else
             {
@@ -908,9 +1091,90 @@ namespace Legacy.Voxel
 
                 anchorWS = new Vector3(wx - 0.5f + jitterX, wy - 0.02f, wz + 0.5f + jitterZ);
                 matrix = Matrix4x4.TRS(anchorWS, Quaternion.Euler(0f, baseAngleDeg, 0f), new Vector3(wScale, hScale, wScale));
-                tileAndMode = new Vector4(tile.x, tile.y, 0f, 1f); // w=1 => grounded vegetation anchored at uv.y=0
+                tileAndMode = new Vector4(tile.x, tile.y, creviceAO, 1f); // w=1 => grounded vegetation anchored at uv.y=0
                 color = new Vector4(shadeMul, shadeMul, shadeMul, 1f);
+
+                BuildGroundShadowTransform(
+                    wx, wy, wz, anchorWS.x, anchorWS.z, wScale, shadeMul, p.kind, neighborMask,
+                    out shadowMatrix, out shadowParams);
             }
+        }
+
+        internal static float ComputeCreviceAO(FoliageKind kind, byte neighborMask)
+        {
+            int wallCount = CountWallBits(neighborMask);
+            if (kind == FoliageKind.HangingVine)
+            {
+                int extraWalls = Mathf.Max(0, wallCount - 1);
+                return extraWalls >= 2 ? 0.80f : extraWalls == 1 ? 0.90f : 1.00f;
+            }
+            return wallCount >= 3 ? 0.72f : wallCount == 2 ? 0.79f : wallCount == 1 ? 0.89f : 1.00f;
+        }
+
+        static int CountWallBits(byte neighborMask)
+        {
+            return ((neighborMask >> 4) & 1)
+                 + ((neighborMask >> 5) & 1)
+                 + ((neighborMask >> 6) & 1)
+                 + ((neighborMask >> 7) & 1);
+        }
+
+        internal static void BuildGroundShadowTransform(
+            int wx, int wy, int wz,
+            float anchorX, float anchorZ,
+            float wScale, float shadeMul,
+            FoliageKind kind, byte neighborMask,
+            out Matrix4x4 shadowMatrix, out Vector4 shadowParams)
+        {
+            float baseRadius;
+            float kindStrength;
+            switch (kind)
+            {
+                case FoliageKind.Fern:
+                    baseRadius = 0.54f * Mathf.Clamp(wScale, 0.85f, 1.45f);
+                    kindStrength = 0.92f;
+                    break;
+                case FoliageKind.Reed:
+                    baseRadius = 0.38f * Mathf.Clamp(wScale, 0.80f, 1.25f);
+                    kindStrength = 0.86f;
+                    break;
+                default: // Grass
+                    baseRadius = 0.48f * Mathf.Clamp(wScale, 0.85f, 1.35f);
+                    kindStrength = 1.00f;
+                    break;
+            }
+
+            float minX = anchorX - baseRadius;
+            float maxX = anchorX + baseRadius;
+            float minZ = anchorZ - baseRadius;
+            float maxZ = anchorZ + baseRadius;
+
+            // Clamp quad boundaries inside supporting block [wx-1, wx] x [wz, wz+1] whenever an adjacent floor drops off.
+            const float edgePad = 0.02f;
+            if ((neighborMask & 1) == 0) maxZ = Mathf.Min(maxZ, wz + 1f - edgePad);
+            if ((neighborMask & 2) == 0) minZ = Mathf.Max(minZ, wz + edgePad);
+            if ((neighborMask & 4) == 0) maxX = Mathf.Min(maxX, wx - edgePad);
+            if ((neighborMask & 8) == 0) minX = Mathf.Max(minX, wx - 1f + edgePad);
+
+            float sizeX = Mathf.Max(0.08f, maxX - minX);
+            float sizeZ = Mathf.Max(0.08f, maxZ - minZ);
+            float centerX = 0.5f * (minX + maxX);
+            float centerZ = 0.5f * (minZ + maxZ);
+
+            // Preserve peak contact AO directly beneath the plant stem even when one side is cliff-clamped.
+            float stemOffsetX = Mathf.Clamp((anchorX - centerX) / (0.5f * sizeX), -0.85f, 0.85f);
+            float stemOffsetZ = Mathf.Clamp((anchorZ - centerZ) / (0.5f * sizeZ), -0.85f, 0.85f);
+
+            int wallCount = CountWallBits(neighborMask);
+            float wallAtten = wallCount >= 2 ? 0.84f : wallCount == 1 ? 0.92f : 1.00f;
+            float shadeFactor = Mathf.Lerp(0.92f, 1.08f, Mathf.InverseLerp(0.80f, 1.16f, shadeMul));
+            float strength = Mathf.Clamp01(kindStrength * wallAtten * shadeFactor);
+
+            shadowMatrix = Matrix4x4.TRS(
+                new Vector3(centerX, wy + 0.004f, centerZ),
+                Quaternion.identity,
+                new Vector3(sizeX, 1f, sizeZ));
+            shadowParams = new Vector4(strength, stemOffsetX, stemOffsetZ, 0f);
         }
 
         public void BeginBlast(Vector3 worldCenter)
@@ -927,7 +1191,7 @@ namespace Legacy.Voxel
 
         /// <summary>
         /// Immediately removes any foliage resting on or hanging from the destroyed block in O(1) swap-remove
-        /// (no mesh rebuild required) and emits destruction FX.
+        /// (no mesh rebuild required), emits destruction FX, and updates adjacent plants' cliff/crevice AO.
         /// </summary>
         public void OnBlockRemoved(int wx, int wy, int wz)
         {
@@ -935,37 +1199,88 @@ namespace Legacy.Voxel
                 return;
 
             var supKey = new Vector3Int(wx, wy, wz);
-            if (!supportIndex.TryGetValue(supKey, out var bucketKeys))
-                return;
-
-            for (int c = 0; c < bucketKeys.Count; c++)
+            if (supportIndex.TryGetValue(supKey, out var bucketKeys))
             {
-                var bk = bucketKeys[c];
-                if (!buckets.TryGetValue(bk, out var bucket))
-                    continue;
-
-                var entries = bucket.entries;
-                for (int i = entries.Count - 1; i >= 0; i--)
+                for (int c = 0; c < bucketKeys.Count; c++)
                 {
-                    var e = entries[i];
-                    if (e.supportX == wx && e.supportY == wy && e.supportZ == wz)
+                    var bk = bucketKeys[c];
+                    if (!buckets.TryGetValue(bk, out var bucket))
+                        continue;
+
+                    var entries = bucket.entries;
+                    for (int i = entries.Count - 1; i >= 0; i--)
                     {
-                        fx?.Emit(e.x, e.y, e.z, e.placement);
-                        int last = entries.Count - 1;
-                        entries[i] = entries[last];
-                        entries.RemoveAt(last);
-                        totalEntryCount--;
+                        var e = entries[i];
+                        if (e.supportX == wx && e.supportY == wy && e.supportZ == wz)
+                        {
+                            fx?.Emit(e.x, e.y, e.z, e.placement);
+                            int last = entries.Count - 1;
+                            entries[i] = entries[last];
+                            entries.RemoveAt(last);
+                            totalEntryCount--;
+                        }
+                    }
+
+                    if (entries.Count == 0)
+                    {
+                        buckets.Remove(bk);
+                        RemoveActiveBucket(bucket);
                     }
                 }
 
-                if (entries.Count == 0)
-                {
-                    buckets.Remove(bk);
-                    RemoveActiveBucket(bucket);
-                }
+                supportIndex.Remove(supKey);
             }
 
-            supportIndex.Remove(supKey);
+            // Refresh neighboring plants when an adjacent floor block (cliff drop-off) or wall block disappears.
+            RefreshNeighborMaskBit(wx, wy, wz - 1, wy, 1);     // neighbor at -Z lost its +Z floor
+            RefreshNeighborMaskBit(wx, wy, wz + 1, wy, 2);     // neighbor at +Z lost its -Z floor
+            RefreshNeighborMaskBit(wx - 1, wy, wz, wy, 4);     // neighbor at -X lost its +X floor
+            RefreshNeighborMaskBit(wx + 1, wy, wz, wy, 8);     // neighbor at +X lost its -X floor
+
+            RefreshNeighborMaskBit(wx, wy - 1, wz - 1, wy - 1, 0x10); // plant at -Z lost its +Z wall
+            RefreshNeighborMaskBit(wx, wy - 1, wz + 1, wy - 1, 0x20); // plant at +Z lost its -Z wall
+            RefreshNeighborMaskBit(wx - 1, wy - 1, wz, wy - 1, 0x40); // plant at -X lost its +X wall
+            RefreshNeighborMaskBit(wx + 1, wy - 1, wz, wy - 1, 0x80); // plant at +X lost its -X wall
+        }
+
+        void RefreshNeighborMaskBit(int supX, int supY, int supZ, int targetSupportY, byte clearBit)
+        {
+            if (supY < 0)
+                return;
+
+            var key = new Vector3Int(supX, supY, supZ);
+            if (!supportIndex.TryGetValue(key, out var bucketKeys))
+                return;
+
+            byte keepMask = (byte)~clearBit;
+            for (int c = 0; c < bucketKeys.Count; c++)
+            {
+                if (!buckets.TryGetValue(bucketKeys[c], out var bucket))
+                    continue;
+
+                var entries = bucket.entries;
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    var e = entries[i];
+                    if (e.supportX != supX || e.supportY != targetSupportY || e.supportZ != supZ)
+                        continue;
+
+                    byte nextMask = (byte)(e.neighborMask & keepMask);
+                    if (nextMask == e.neighborMask)
+                        continue;
+
+                    e.neighborMask = nextMask;
+                    e.tileAndMode.z = ComputeCreviceAO(e.placement.kind, nextMask);
+                    if (e.placement.kind != FoliageKind.HangingVine)
+                    {
+                        float wScale = e.placement.widthQ * 0.01f;
+                        BuildGroundShadowTransform(
+                            e.x, e.y, e.z, e.anchorWS.x, e.anchorWS.z, wScale, e.color.x, e.placement.kind, nextMask,
+                            out e.shadowMatrix, out e.shadowParams);
+                    }
+                    entries[i] = e;
+                }
+            }
         }
 
         void RemoveActiveBucket(ChunkBucket bucket)
@@ -1002,6 +1317,8 @@ namespace Legacy.Voxel
             LastVisibleInstanceCount = 0;
             LastDrawCallCount = 0;
             LastCulledBucketCount = 0;
+            LastShadowInstanceCount = 0;
+            LastShadowDrawCallCount = 0;
 
             if (disposed || material == null || crossPool == null || vinePool == null || activeBuckets.Count == 0)
                 return false;
@@ -1017,6 +1334,24 @@ namespace Legacy.Voxel
 
             material.SetFloat(FadeStartId, fadeStart);
             material.SetFloat(FadeEndId, maxDist);
+
+            bool drawShadows = shadowsEnabled && aoMaterial != null && aoPool != null;
+            float shadowMaxDist = drawShadows ? Mathf.Min(maxDist, Mathf.Max(4f, shadowDrawDistance)) : 0f;
+            float shadowFadeStart = drawShadows ? Mathf.Clamp(shadowFadeStartDistance, 0f, shadowMaxDist - 0.5f) : 0f;
+            float shadowMaxDistSq = shadowMaxDist * shadowMaxDist;
+            if (drawShadows)
+            {
+                aoMaterial.SetFloat(FadeStartId, shadowFadeStart);
+                aoMaterial.SetFloat(FadeEndId, shadowMaxDist);
+                material.SetFloat(ShadowFadeStartId, shadowFadeStart);
+                material.SetFloat(ShadowFadeEndId, shadowMaxDist);
+                aoPool.Reset();
+            }
+            else
+            {
+                material.SetFloat(ShadowFadeStartId, 0f);
+                material.SetFloat(ShadowFadeEndId, 0f);
+            }
 
             Vector3 camPos = cullCamera.transform.position;
             GeometryUtility.CalculateFrustumPlanes(cullCamera, frustumPlanes);
@@ -1053,29 +1388,73 @@ namespace Legacy.Voxel
 
                 float inner = maxDist - radius;
                 bool checkIndividual = inner <= 0f || bucketDistSq >= inner * inner;
+
+                float shadowBucketMax = shadowMaxDist + radius;
+                bool bucketInShadowRange = drawShadows && bucketDistSq <= shadowBucketMax * shadowBucketMax;
+                float shadowInner = shadowMaxDist - radius;
+                bool checkShadowIndividual = bucketInShadowRange && (shadowInner <= 0f || bucketDistSq >= shadowInner * shadowInner);
+
                 var entries = bucket.entries;
 
                 for (int i = 0; i < entries.Count; i++)
                 {
                     var e = entries[i];
-                    if (checkIndividual && (e.anchorWS - camPos).sqrMagnitude > maxDistSq)
+                    float distSq = (checkIndividual || checkShadowIndividual) ? (e.anchorWS - camPos).sqrMagnitude : 0f;
+                    if (checkIndividual && distSq > maxDistSq)
                         continue;
 
                     if (e.placement.kind == FoliageKind.HangingVine)
+                    {
                         vinePool.Add(in e);
+                    }
                     else
+                    {
                         crossPool.Add(in e);
+                        if (bucketInShadowRange && (!checkShadowIndividual || distSq <= shadowMaxDistSq))
+                            aoPool.Add(in e);
+                    }
                     visible++;
                 }
             }
 
             Camera target = targetOnlyThisCamera ? cullCamera : null;
+            int shadowDrawCalls = drawShadows ? aoPool.Flush(aoMaterial, target, 0) : 0;
             int drawCalls = crossPool.Flush(material, target, 0) + vinePool.Flush(material, target, 0);
 
             LastVisibleInstanceCount = visible;
             LastDrawCallCount = drawCalls;
             LastCulledBucketCount = culledBuckets;
+            LastShadowInstanceCount = drawShadows ? aoPool.LastSubmittedCount : 0;
+            LastShadowDrawCallCount = shadowDrawCalls;
             return drawCalls > 0;
+        }
+
+        static Mesh BuildAOQuadPrototypeMesh()
+        {
+            var mesh = new Mesh { name = "VoxelFoliageAOQuadProto" };
+            var verts = new Vector3[4]
+            {
+                new Vector3(-0.5f, 0f, -0.5f),
+                new Vector3(-0.5f, 0f,  0.5f),
+                new Vector3( 0.5f, 0f,  0.5f),
+                new Vector3( 0.5f, 0f, -0.5f)
+            };
+            var normals = new Vector3[4] { Vector3.up, Vector3.up, Vector3.up, Vector3.up };
+            var uvs = new Vector2[4]
+            {
+                new Vector2(0f, 0f),
+                new Vector2(0f, 1f),
+                new Vector2(1f, 1f),
+                new Vector2(1f, 0f)
+            };
+            var tris = new int[6] { 0, 1, 2, 0, 2, 3 };
+
+            mesh.vertices = verts;
+            mesh.normals = normals;
+            mesh.uv = uvs;
+            mesh.triangles = tris;
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         static Mesh BuildCrossQuadPrototypeMesh()
@@ -1102,7 +1481,7 @@ namespace Legacy.Voxel
                 new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(0f, 1f),
                 new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(0f, 1f)
             };
-            var cRoot = new Color32(184, 191, 173, 255);
+            var cRoot = new Color32(212, 217, 204, 255);
             var cTip = new Color32(255, 255, 245, 255);
             var colors = new Color32[8] { cRoot, cRoot, cTip, cTip, cRoot, cRoot, cTip, cTip };
             var tris = new int[12]
@@ -1183,6 +1562,8 @@ namespace Legacy.Voxel
             LastVisibleInstanceCount = 0;
             LastDrawCallCount = 0;
             LastCulledBucketCount = 0;
+            LastShadowInstanceCount = 0;
+            LastShadowDrawCallCount = 0;
         }
 
         public void Dispose()
@@ -1220,16 +1601,27 @@ namespace Legacy.Voxel
                 DestroyUnityObject(vineQuadMesh, immediate);
                 vineQuadMesh = null;
             }
+            if (aoQuadMesh != null)
+            {
+                DestroyUnityObject(aoQuadMesh, immediate);
+                aoQuadMesh = null;
+            }
             if (material != null)
             {
                 DestroyUnityObject(material, immediate);
                 material = null;
+            }
+            if (aoMaterial != null)
+            {
+                DestroyUnityObject(aoMaterial, immediate);
+                aoMaterial = null;
             }
             if (root != null)
                 DestroyUnityObject(root.gameObject, immediate);
 
             crossPool = null;
             vinePool = null;
+            aoPool = null;
         }
 
         static void DestroyUnityObject(UnityEngine.Object obj, bool immediate)
