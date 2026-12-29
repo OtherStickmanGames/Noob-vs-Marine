@@ -1,8 +1,11 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 using Cinemachine;
 using UnityEngine.Events;
+
+[assembly: InternalsVisibleTo("Assembly-CSharp-Editor")]
 
 public class GameManager : MonoBehaviour
 {
@@ -42,11 +45,37 @@ public class GameManager : MonoBehaviour
     [ReadOnlyField] public List<Character> allPlayers = new List<Character>();
     public Dictionary<Character.Team, int> annigedCounter = new Dictionary<Character.Team, int>();
     public Dictionary<string, CharacterProgressData> charactersProgressData = new Dictionary<string, CharacterProgressData>();
-    public string playerName = "Òû";
+    public string playerName = "Ð¢Ñ‹";
 
     public static GameManager Single;
+    public static event System.Action<bool> OnHudVisibilityChanged;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStaticState()
+    {
+        Single = null;
+        OnHudVisibilityChanged = null;
+    }
+
     public static bool IsGameplayInputBlocked =>
-        Single != null && (Single.settingsMenuOpen || Single.settingsClosedFrame == Time.frameCount);
+        Single != null && (Single.settingsMenuOpen
+                           || Single.settingsClosedFrame == Time.frameCount
+                           || Single.freeFlyPaused
+                           || Single.freeFlyUnpausedFrame == Time.frameCount);
+
+    public static bool IsPlayerInputBlocked =>
+        IsGameplayInputBlocked
+        || (Single != null && (Single.freeFlyActive || Single.freeFlyExitedFrame == Time.frameCount));
+
+    public static bool IsFreeFlyActive => Single != null && Single.freeFlyActive;
+    public static bool IsFreeFlyPaused => Single != null && Single.freeFlyPaused;
+    public static bool IsFreeFlyHudHidden => Single != null && Single.freeFlyHudHidden;
+    public static bool IsSettingsMenuOpen => Single != null && Single.settingsMenuOpen;
+    public static bool ShouldHideHud =>
+        Single != null && Single.freeFlyActive && Single.freeFlyHudHidden && !Single.settingsMenuOpen;
+
+    public FreeFlyCamera FreeFlyCamera => freeFlyCamera;
+    internal CinemachineBrain CinemachineBrain => cinemachineBrain;
 
     [ReadOnlyField] public Player player;
     [ReadOnlyField] public bool mapGenerated;
@@ -63,8 +92,16 @@ public class GameManager : MonoBehaviour
     CinemachineBrain cinemachineBrain;
     private bool settingsMenuOpen;
     private int settingsClosedFrame = -1;
-    private float timeScaleBeforeSettings;
-    private bool resumeFreeFly;
+    private bool freeFlyActive;
+    private bool freeFlyPaused;
+    private bool freeFlyHudHidden = true;
+    private int freeFlyUnpausedFrame = -1;
+    private int freeFlyExitedFrame = -1;
+    private float timeScaleBeforePause = 1f;
+    private bool gameTimePausedByManager;
+    private bool audioPauseBeforeFreeFlyPause;
+    private bool audioPausedByFreeFly;
+    private bool lastNotifiedHideHud;
     private CursorLockMode gameplayCursorMode;
     private GameObject bakedTemplatesContainer;
     private Character bakedTeamOneBotPrefab;
@@ -78,11 +115,18 @@ public class GameManager : MonoBehaviour
         gameObject.AddComponent<ShotFeedback>();
 
         MainCamera = Camera.main;
+        if (MainCamera)
+        {
+            cinemachineBrain = MainCamera.GetComponent<CinemachineBrain>();
+            freeFlyCamera = MainCamera.GetComponent<FreeFlyCamera>();
+            if (freeFlyCamera)
+                freeFlyCamera.enabled = false;
+        }
 
-        cinemachineBrain = MainCamera.GetComponent<CinemachineBrain>();
-
-        freeFlyCamera = MainCamera.GetComponent<FreeFlyCamera>();
-        freeFlyCamera.enabled = false;
+#if UNITY_EDITOR || !UNITY_WEBGL
+        if (!GetComponent<ScreenshotModeController>())
+            gameObject.AddComponent<ScreenshotModeController>();
+#endif
 
         annigedCounter.Add(Character.Team.One, 0);
         annigedCounter.Add(Character.Team.Two, 0);
@@ -193,6 +237,9 @@ public class GameManager : MonoBehaviour
         if (!CanRespawnPlayer)
             return;
 
+        if (freeFlyActive)
+            SetFreeFlyActive(false);
+
         var old = player.Character;
         var seat = Legacy.Vehicles.VehicleSeat.For(old);
         if (seat)
@@ -251,7 +298,7 @@ public class GameManager : MonoBehaviour
                         yield break;
                 }
 
-                var nickname = $"Èãðî÷åëèê_{charactersProgressData.Count}";
+                var nickname = $"Ð˜Ð³Ñ€Ð¾Ñ‡ÐµÐ»Ð¸Ðº_{charactersProgressData.Count}";
                 SpawnBot(prefab, pos, team, nickname);
                 charactersProgressData.Add(nickname, new CharacterProgressData(nickname));
 
@@ -450,19 +497,69 @@ public class GameManager : MonoBehaviour
         spawnPointTwo = two;
     }
 
-    private void Update()
+    internal void BindScreenshotCameras(Camera mainCamera, CinemachineBrain brain, FreeFlyCamera freeFly)
     {
-#if !UNITY_WEBGL
-        if (IsGameplayInputBlocked)
+        Single = this;
+        MainCamera = mainCamera;
+        cinemachineBrain = brain;
+        freeFlyCamera = freeFly;
+        if (freeFlyCamera)
+            freeFlyCamera.enabled = freeFlyActive && !settingsMenuOpen;
+        if (cinemachineBrain)
+            cinemachineBrain.enabled = !freeFlyActive;
+    }
+
+    public void SetFreeFlyActive(bool active)
+    {
+        if (freeFlyActive == active || !freeFlyCamera)
             return;
 
-        if (Input.GetKeyDown(KeyCode.H))
+        freeFlyActive = active;
+        if (active)
         {
-            cinemachineBrain.enabled = !cinemachineBrain.enabled;
-            freeFlyCamera.enabled = !freeFlyCamera.enabled;
+            freeFlyHudHidden = true;
+            freeFlyCamera.CaptureAnchor();
         }
-#endif
+        else
+        {
+            if (freeFlyPaused)
+            {
+                freeFlyPaused = false;
+                freeFlyUnpausedFrame = Time.frameCount;
+            }
+            freeFlyHudHidden = true;
+            freeFlyExitedFrame = Time.frameCount;
+        }
+
+        ApplySimulationAndCameraState();
     }
+
+    public void ToggleFreeFlyActive() => SetFreeFlyActive(!freeFlyActive);
+
+    public void SetFreeFlyPaused(bool paused)
+    {
+        if ((!freeFlyActive && paused) || freeFlyPaused == paused)
+            return;
+
+        freeFlyPaused = paused;
+        if (!paused)
+            freeFlyUnpausedFrame = Time.frameCount;
+
+        ApplySimulationAndCameraState();
+    }
+
+    public void ToggleFreeFlyPaused() => SetFreeFlyPaused(!freeFlyPaused);
+
+    public void SetFreeFlyHudHidden(bool hidden)
+    {
+        if (!freeFlyActive || freeFlyHudHidden == hidden)
+            return;
+
+        freeFlyHudHidden = hidden;
+        ApplyHudVisibilityState();
+    }
+
+    public void ToggleFreeFlyHudHidden() => SetFreeFlyHudHidden(!freeFlyHudHidden);
 
     internal void SetSettingsMenuOpen(bool open)
     {
@@ -470,29 +567,77 @@ public class GameManager : MonoBehaviour
             return;
 
         settingsMenuOpen = open;
-        if (open)
-        {
-            timeScaleBeforeSettings = Time.timeScale;
-            Time.timeScale = 0f;
-            resumeFreeFly = freeFlyCamera && freeFlyCamera.enabled;
-            if (resumeFreeFly)
-                freeFlyCamera.enabled = false;
-        }
-        else
-        {
-            Time.timeScale = timeScaleBeforeSettings;
+        if (!open)
             settingsClosedFrame = Time.frameCount;
-            if (resumeFreeFly && freeFlyCamera)
-                freeFlyCamera.enabled = true;
+
+        ApplySimulationAndCameraState();
+    }
+
+    private void ApplySimulationAndCameraState()
+    {
+        bool shouldPauseTime = settingsMenuOpen || freeFlyPaused;
+        if (shouldPauseTime && !gameTimePausedByManager)
+        {
+            timeScaleBeforePause = Time.timeScale;
+            Time.timeScale = 0f;
+            gameTimePausedByManager = true;
+        }
+        else if (!shouldPauseTime && gameTimePausedByManager)
+        {
+            Time.timeScale = timeScaleBeforePause;
+            gameTimePausedByManager = false;
         }
 
+        if (freeFlyPaused && !audioPausedByFreeFly)
+        {
+            audioPauseBeforeFreeFlyPause = AudioListener.pause;
+            AudioListener.pause = true;
+            audioPausedByFreeFly = true;
+        }
+        else if (!freeFlyPaused && audioPausedByFreeFly)
+        {
+            AudioListener.pause = audioPauseBeforeFreeFlyPause;
+            audioPausedByFreeFly = false;
+        }
+
+        if (cinemachineBrain)
+            cinemachineBrain.enabled = !freeFlyActive;
+        if (freeFlyCamera)
+            freeFlyCamera.enabled = freeFlyActive && !settingsMenuOpen;
+
         ApplyGameCursor();
+        ApplyHudVisibilityState();
+    }
+
+    private void ApplyHudVisibilityState()
+    {
+        bool hideHud = ShouldHideHud;
+        if (hideHud != lastNotifiedHideHud)
+        {
+            lastNotifiedHideHud = hideHud;
+            OnHudVisibilityChanged?.Invoke(hideHud);
+        }
     }
 
     private void OnDestroy()
     {
-        if (settingsMenuOpen)
-            Time.timeScale = timeScaleBeforeSettings;
+        if (Single == this)
+            Single = null;
+        if (audioPausedByFreeFly)
+        {
+            AudioListener.pause = audioPauseBeforeFreeFlyPause;
+            audioPausedByFreeFly = false;
+        }
+        if (gameTimePausedByManager)
+        {
+            Time.timeScale = timeScaleBeforePause;
+            gameTimePausedByManager = false;
+        }
+        if (lastNotifiedHideHud)
+        {
+            lastNotifiedHideHud = false;
+            OnHudVisibilityChanged?.Invoke(false);
+        }
         if (bakedTeamOneBotPrefab)
             Destroy(bakedTeamOneBotPrefab.gameObject);
         if (bakedTemplatesContainer)
@@ -518,7 +663,11 @@ public class GameManager : MonoBehaviour
 
     private void ApplyGameCursor()
     {
-        CursorLockMode mode = settingsMenuOpen ? CursorLockMode.None : gameplayCursorMode;
+        CursorLockMode mode = settingsMenuOpen
+            ? CursorLockMode.None
+            : freeFlyActive
+                ? CursorLockMode.Locked
+                : gameplayCursorMode;
         Cursor.lockState = mode;
         Cursor.visible = mode != CursorLockMode.Locked;
     }

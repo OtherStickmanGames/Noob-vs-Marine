@@ -172,21 +172,23 @@ public class Character : MonoBehaviour
 
         if (_input)
         {
-            var crossPos = new Vector2(Screen.width / 2, Screen.height / 1.58f);
-
-            shotRay = Camera.main.ScreenPointToRay(crossPos + (Random.insideUnitCircle * 8));
-
-            IsShot = _input.shoting;
-
-
-            if (Input.GetMouseButtonDown(1) && !IsStun && !IsAnig)
+            if (GameManager.IsPlayerInputBlocked)
             {
-                ThrowGrenka();
+                IsShot = false;
             }
-
-            if (Input.GetKeyDown(KeyCode.H))
+            else
             {
-                transform.position += Vector3.up * 10;
+                var crossPos = new Vector2(Screen.width / 2, Screen.height / 1.58f);
+
+                shotRay = Camera.main.ScreenPointToRay(crossPos + (Random.insideUnitCircle * 8));
+
+                IsShot = _input.shoting;
+
+
+                if (Input.GetMouseButtonDown(1) && !IsStun && !IsAnig)
+                {
+                    ThrowGrenka();
+                }
             }
         }
 

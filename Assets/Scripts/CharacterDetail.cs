@@ -71,8 +71,9 @@ internal sealed class CharacterDetail : MonoBehaviour
     {
         var game = GameManager.Single;
         var world = WorldGeneratorInit.Inst;
-        if (Time.deltaTime <= 0f || !game || !game.MainCamera || !world || world.DrawDistanceController == null) return;
+        if (!game || !game.MainCamera || !world || world.DrawDistanceController == null) return;
 
+        bool simulate = Time.deltaTime > 0f && !GameManager.IsGameplayInputBlocked;
         var view = game.MainCamera;
         var eye = view.transform.position;
         var forward = view.transform.forward;
@@ -94,7 +95,7 @@ internal sealed class CharacterDetail : MonoBehaviour
             if (!Controllable(body) || VehicleSeat.For(actor))
             {
                 SetLevel(body, Level.Full);
-                body.waited = 0f;
+                if (simulate) body.waited = 0f;
                 continue;
             }
 
@@ -102,6 +103,8 @@ internal sealed class CharacterDetail : MonoBehaviour
             float distance = offset.magnitude;
             // Fog grows with view depth, so a character at the edge of the screen is covered later.
             SetLevel(body, LevelFor(distance, Vector3.Dot(offset, forward), near, fog, body.level));
+            if (!simulate) continue;
+
             // A shot leaves the muzzle, so the pose must be current even where nobody can see it.
             var culling = body.level != Level.Hidden ? body.culling
                 : actor.IsShot ? AnimatorCullingMode.AlwaysAnimate : AnimatorCullingMode.CullUpdateTransforms;

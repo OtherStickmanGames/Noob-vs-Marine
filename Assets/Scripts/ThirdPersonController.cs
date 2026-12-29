@@ -233,6 +233,9 @@ namespace StarterAssets
             _hasAnimator = _animator != null;
 
 
+            if (GameManager.IsPlayerInputBlocked && _input)
+                _input.jump = false;
+
             GroundedCheck();
             JumpAndGravity();
             Move();
@@ -240,7 +243,7 @@ namespace StarterAssets
 
         private void LateUpdate()
         {
-            if (GameManager.IsGameplayInputBlocked)
+            if (GameManager.IsPlayerInputBlocked)
                 return;
 
             CameraRotation();
@@ -304,10 +307,13 @@ namespace StarterAssets
 
         private void Move()
         {
-            bool hasMoveInput = autoMove ? autoMoveDir.sqrMagnitude > 0.0001f : _input.move != Vector2.zero;
+            bool allowPlayerInput = !GameManager.IsPlayerInputBlocked;
+            bool hasMoveInput = autoMove
+                ? autoMoveDir.sqrMagnitude > 0.0001f
+                : allowPlayerInput && _input.move != Vector2.zero;
 
             // set target speed based on move speed, sprint speed and if sprint is pressed
-            float targetSpeed = (autoMove ? autoSprint : _input.sprint) ? SprintSpeed : MoveSpeed;
+            float targetSpeed = (autoMove ? autoSprint : allowPlayerInput && _input.sprint) ? SprintSpeed : MoveSpeed;
 
             // a simplistic acceleration and deceleration designed to be easy to remove, replace, or iterate upon
 
@@ -414,6 +420,7 @@ namespace StarterAssets
 
         private void JumpAndGravity()
         {
+            bool allowPlayerInput = !GameManager.IsPlayerInputBlocked;
             if (Grounded)
             {
                 // reset the fall timeout timer
@@ -433,7 +440,7 @@ namespace StarterAssets
                 }
 
                 // Jump
-                bool jumpRequested = autoMove ? autoJump : _input.jump;
+                bool jumpRequested = autoMove ? autoJump : (allowPlayerInput && _input.jump);
                 if (jumpRequested && _jumpTimeoutDelta <= 0.0f)
                 {
                     _stepClimber.Reset(_controller);

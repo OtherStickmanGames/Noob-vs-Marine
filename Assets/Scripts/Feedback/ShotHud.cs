@@ -73,7 +73,7 @@ public sealed class ShotHud : MonoBehaviour
     Color? GetAimTint()
     {
         var game = GameManager.Single;
-        if (!game || !game.player || !game.MainCamera || GameManager.IsGameplayInputBlocked)
+        if (!game || !game.player || !game.MainCamera || GameManager.IsPlayerInputBlocked)
             return null;
 
         var player = game.player.Character;
@@ -125,6 +125,11 @@ public sealed class ShotHud : MonoBehaviour
 
     void Update()
     {
+        if (GameManager.ShouldHideHud)
+        {
+            blur?.Restore();
+            return;
+        }
         blur?.Update();
         float kick = Mathf.Clamp01(1 - (Time.time - fired) / .16f);
         float fade = Mathf.Clamp01(1 - (Time.time - confirmed) / (eliminated ? .31f : .18f));

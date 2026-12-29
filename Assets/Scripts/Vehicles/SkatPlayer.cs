@@ -73,6 +73,7 @@ namespace Legacy.Vehicles
             var canvas = hud.GetComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             canvas.sortingOrder = 5;
+            ScreenshotModeController.SyncDynamicCanvases();
             var scaler = hud.GetComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1440, 900);
@@ -139,7 +140,7 @@ namespace Legacy.Vehicles
                 Show(null);
                 return;
             }
-            if (SkatCraft.InputBlocked)
+            if (SkatCraft.InputBlocked || GameManager.IsPlayerInputBlocked)
             {
                 CancelApproach();
                 if (craft) craft.Steer(Vector2.zero);
@@ -779,7 +780,7 @@ namespace Legacy.Vehicles
         {
             // Align with the displayed reticle after Cinemachine has applied the current look input.
             if (!aiming || !seat || !seat.Seated || !craft || !inputs ||
-                lastCameraFrame == Time.frameCount || SkatCraft.InputBlocked) return;
+                lastCameraFrame == Time.frameCount || SkatCraft.InputBlocked || GameManager.IsPlayerInputBlocked) return;
             var game = GameManager.Single;
             if (!game.player || brain.OutputCamera != game.MainCamera) return;
             var actor = game.player.Character;
